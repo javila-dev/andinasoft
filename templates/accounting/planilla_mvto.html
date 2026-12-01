@@ -443,7 +443,7 @@
                         <div class='mt-2 d-none' id='grupoMotivo'>
                             <label for='motivoDiferencia' class='small mb-1'>Motivo de la diferencia</label>
                             <textarea name='motivo' id='motivoDiferencia' class='form-control' rows='2'
-                                placeholder='Explica el sobrante o faltante; quedará pendiente de aprobación'></textarea>
+                                placeholder='Explica el sobrante o faltante; si supera $1.000 quedará pendiente de aprobación'></textarea>
                         </div>
                         <div class='d-flex mt-3'>
                             <button type="submit" class="btn btn-primary ml-auto" id='btnCerrarCaja'>Cerrar caja</button>
@@ -1075,6 +1075,7 @@
                 if (cierre.motivo) detalle.append(filaHtml('Motivo', cierre.motivo))
                 detalle.append(filaHtml('Cerró', cierre.usuario + ' · ' + cierre.registrado))
                 if (cierre.revisado_por) detalle.append(filaHtml('Aprobó ajuste', cierre.revisado_por))
+                else if (cierre.estado_ajuste == 'Aprobado') detalle.append(filaHtml('Aprobó ajuste', 'Automático (dentro de la tolerancia)'))
                 $('#btnAprobarAjuste').toggleClass('d-none', !(data.puede_aprobar && cierre.estado_ajuste == 'Pendiente'))
                 $('#btnReabrirCierre').toggleClass('d-none', !(data.puede_aprobar && data.ultimo_cierre_pk == cierre.pk))
                 return

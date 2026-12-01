@@ -9958,6 +9958,8 @@ class GenerarPDF():
           texto_dif = f'<b>DIFERENCIA EN SALDOS: </b> ${cierre.diferencia:,.0f}'
           if cierre.estado_ajuste == cierre.AJUSTE_PENDIENTE:
             texto_dif += ' (ajuste pendiente de aprobación)'
+          elif cierre.estado_ajuste == cierre.AJUSTE_APROBADO and not cierre.ajuste_revisado_por_id:
+            texto_dif += ' (ajuste aprobado automáticamente por estar dentro de la tolerancia)'
           elif cierre.estado_ajuste == cierre.AJUSTE_APROBADO:
             revisado_en = pytz.timezone('America/Bogota').normalize(cierre.ajuste_revisado_en)
             texto_dif += (f' (ajuste aprobado por {cierre.ajuste_revisado_por.username} el '

@@ -105,6 +105,35 @@ class BloqueoCierreTests(SimpleTestCase):
         self.assertIsNone(self._bloqueo(datetime.date(2026, 7, 13), previo))
 
 
+class EstadoAjusteTests(SimpleTestCase):
+    def test_sin_diferencia(self):
+        self.assertEqual(cierre_caja_views._estado_ajuste(Decimal(0)), CierreCaja.AJUSTE_SIN_DIFERENCIA)
+
+    def test_diferencia_dentro_de_la_tolerancia_se_aprueba_sola(self):
+        for dif in (Decimal(1), Decimal(-500), Decimal(1000), Decimal(-1000)):
+            self.assertEqual(cierre_caja_views._estado_ajuste(dif), CierreCaja.AJUSTE_APROBADO)
+
+    def test_diferencia_mayor_a_la_tolerancia_queda_pendiente(self):
+        for dif in (Decimal('1000.01'), Decimal(-1001), Decimal(20000)):
+            self.assertEqual(cierre_caja_views._estado_ajuste(dif), CierreCaja.AJUSTE_PENDIENTE)
+
+
+class AprobarPropioAjusteTests(SimpleTestCase):
+    def _puede(self, superuser, diferencia):
+        usuario = SimpleNamespace(is_superuser=superuser)
+        cierre = SimpleNamespace(diferencia=Decimal(diferencia))
+        return cierre_caja_views._puede_aprobar_propio(usuario, cierre)
+
+    def test_superusuario_aprueba_su_propio_ajuste_grande(self):
+        self.assertTrue(self._puede(True, -50000))
+
+    def test_ajuste_dentro_de_la_tolerancia_lo_aprueba_quien_cerro(self):
+        self.assertTrue(self._puede(False, -800))
+
+    def test_ajuste_grande_de_usuario_normal_requiere_otra_persona(self):
+        self.assertFalse(self._puede(False, 5000))
+
+
 class SenalCajaCerradaTests(SimpleTestCase):
     def _pago(self, **kwargs):
         datos = dict(pk=None, fecha_pago='2026-07-10', cuenta_id=9, valor=1000)

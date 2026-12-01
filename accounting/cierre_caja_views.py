@@ -79,6 +79,15 @@ def _cierre_dict(cierre):
     }
 
 
+def _estado_ajuste(diferencia):
+    """Sin diferencia, aprobado solo si está dentro de la tolerancia, o pendiente."""
+    if not diferencia:
+        return CierreCaja.AJUSTE_SIN_DIFERENCIA
+    if abs(diferencia) <= CierreCaja.TOLERANCIA_AJUSTE:
+        return CierreCaja.AJUSTE_APROBADO
+    return CierreCaja.AJUSTE_PENDIENTE
+
+
 def _bloqueo_cierre(cuenta, fecha):
     """Motivo por el que no se puede cerrar la cuenta en `fecha`, o None."""
     if fecha > datetime.date.today():
@@ -209,16 +218,19 @@ def _cerrar(request):
             forma=forma,
             diferencia=diferencia,
             motivo_diferencia=motivo,
-            estado_ajuste=(CierreCaja.AJUSTE_PENDIENTE if diferencia
-                           else CierreCaja.AJUSTE_SIN_DIFERENCIA),
+            estado_ajuste=_estado_ajuste(diferencia),
             usuario=request.user,
         )
     except IntegrityError:
         return _respuesta('Esta fecha ya está cerrada.')
 
-    if diferencia:
+    if cierre.estado_ajuste == CierreCaja.AJUSTE_PENDIENTE:
         msj = (f'Caja cerrada con una diferencia de ${diferencia:,.0f}. '
                'Queda pendiente de aprobación del ajuste.')
+    elif diferencia:
+        msj = (f'Caja cerrada con una diferencia de ${diferencia:,.0f}. '
+               f'Está dentro de la tolerancia de ${CierreCaja.TOLERANCIA_AJUSTE:,.0f}: '
+               'el ajuste se aprobó automáticamente.')
     elif es_apertura:
         msj = f'Se registró el saldo de apertura de ${saldo_fisico:,.0f}.'
     else:
@@ -235,13 +247,20 @@ def _cierre_para_revision(request):
     return cierre, None
 
 
+def _puede_aprobar_propio(usuario, cierre):
+    """Quien cerró puede aprobar su propio ajuste si es superusuario o si la
+    diferencia está dentro de la tolerancia (cierres que quedaron pendientes
+    antes de existir la aprobación automática)."""
+    return usuario.is_superuser or abs(cierre.diferencia) <= CierreCaja.TOLERANCIA_AJUSTE
+
+
 def _aprobar(request):
     cierre, error = _cierre_para_revision(request)
     if error:
         return error
     if cierre.estado_ajuste != CierreCaja.AJUSTE_PENDIENTE:
         return _respuesta('Este cierre no tiene un ajuste pendiente.')
-    if cierre.usuario_id == request.user.pk:
+    if cierre.usuario_id == request.user.pk and not _puede_aprobar_propio(request.user, cierre):
         return _respuesta('El ajuste debe aprobarlo una persona distinta a quien registró el cierre.')
     cierre.estado_ajuste = CierreCaja.AJUSTE_APROBADO
     cierre.ajuste_revisado_por = request.user

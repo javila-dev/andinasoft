@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.db import models
 from django.contrib.auth.models import User
 from andinasoft.models import empresas,cuentas_pagos, proyectos, Gtt, Countries, States, Cities
@@ -654,6 +656,8 @@ class CierreCaja(models.Model):
         (AJUSTE_PENDIENTE, AJUSTE_PENDIENTE),
         (AJUSTE_APROBADO, AJUSTE_APROBADO),
     )
+    # Diferencias de arqueo hasta este valor (en valor absoluto) se aprueban solas.
+    TOLERANCIA_AJUSTE = Decimal('1000')
 
     cuenta = models.ForeignKey(cuentas_pagos, on_delete=models.PROTECT, related_name='cierres_caja',
                                db_constraint=False)
