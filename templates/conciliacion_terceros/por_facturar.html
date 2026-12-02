@@ -22,36 +22,32 @@
 <div class="container-fluid py-3 pf-wrap">
   {% include "conciliacion_terceros/_facturacion_cab.html" %}
   <small class="text-muted d-block mt-3" style="max-width: 940px">
-    Negocios con recaudo que todavía no tienen factura, según la conciliación al
-    <strong>{{ conciliacion.fecha_corte|date:"d/m/Y" }}</strong>. Los escriturados son los que toca facturar; los demás
-    se muestran solo si los pides. Al elegir uno se abre el asistente con sus titulares y valores.
+    Negocios con recaudo que todavía no tienen factura. Los escriturados son los que toca facturar; los demás se
+    muestran solo si los pides. Al elegir uno se abre el asistente con sus titulares y valores.
+    {% if abiertas|length > 1 %}
+    <span class="d-block mt-1">
+      Sale de las {{ abiertas|length }} conciliaciones en revisión a la vez
+      ({% for c in abiertas %}{{ c.etiqueta }}{% if not forloop.last %}; {% endif %}{% endfor %}):
+      cada una trae sus proyectos.
+    </span>
+    {% else %}
+    <span class="d-block mt-1">Según la conciliación en revisión: {{ abiertas.0.etiqueta }}.</span>
+    {% endif %}
   </small>
-
-  {% if abiertas|length > 1 %}
-  <form method="get" class="form-inline my-3 small">
-    <input type="hidden" name="ver" value="{{ filtros.ver }}">
-    <label class="mr-2 mb-0" for="f-conc">Hay {{ abiertas|length }} conciliaciones en revisión. Facturando sobre la del</label>
-    <select class="form-control form-control-sm mr-2" id="f-conc" name="conc">
-      {% for c in abiertas %}<option value="{{ c.pk }}" {% if c.pk == conciliacion.pk %}selected{% endif %}>{{ c.fecha_corte|date:"d/m/Y" }}</option>{% endfor %}
-    </select>
-    <button type="submit" class="btn btn-sm btn-outline-secondary">Cambiar</button>
-  </form>
-  {% endif %}
 
   <div class="my-3">
     <a class="pf-chip {% if filtros.ver != 'todos' %}active{% endif %}"
-       href="?conc={{ conciliacion.pk }}{% if filtros.proyecto %}&amp;proyecto={{ filtros.proyecto|urlencode }}{% endif %}{% if filtros.q %}&amp;q={{ filtros.q|urlencode }}{% endif %}">
+       href="?{% if filtros.proyecto %}proyecto={{ filtros.proyecto|urlencode }}&amp;{% endif %}{% if filtros.q %}q={{ filtros.q|urlencode }}{% endif %}">
       Escriturados <strong>{{ total_escriturados }}</strong>
     </a>
     <a class="pf-chip {% if filtros.ver == 'todos' %}active{% endif %}"
-       href="?ver=todos&amp;conc={{ conciliacion.pk }}{% if filtros.proyecto %}&amp;proyecto={{ filtros.proyecto|urlencode }}{% endif %}{% if filtros.q %}&amp;q={{ filtros.q|urlencode }}{% endif %}">
+       href="?ver=todos{% if filtros.proyecto %}&amp;proyecto={{ filtros.proyecto|urlencode }}{% endif %}{% if filtros.q %}&amp;q={{ filtros.q|urlencode }}{% endif %}">
       Todos los que tienen recaudo <strong>{{ total_pendientes }}</strong>
     </a>
   </div>
 
   <form method="get" class="pf-filtros mb-3">
     <input type="hidden" name="ver" value="{{ filtros.ver }}">
-    <input type="hidden" name="conc" value="{{ conciliacion.pk }}">
     <div class="form-row">
       <div class="col-md-4 mb-2">
         <label class="small mb-1" for="f-q">Buscar</label>
@@ -70,13 +66,14 @@
       </div>
       <div class="col-md-4 mb-2 d-flex align-items-end">
         <button type="submit" class="btn btn-sm btn-primary mr-2">Filtrar</button>
-        <a href="?conc={{ conciliacion.pk }}{% if filtros.ver == 'todos' %}&amp;ver=todos{% endif %}" class="btn btn-sm btn-outline-secondary">Limpiar</a>
+        <a href="?{% if filtros.ver == 'todos' %}ver=todos{% endif %}" class="btn btn-sm btn-outline-secondary">Limpiar</a>
       </div>
     </div>
     <small class="text-muted d-block">
       En «Proyecto» están los {{ proyectos|length }} proyecto(s) con facturación configurada, cada uno con cuántos
-      negocios tiene por facturar en esta conciliación.
-      {% if excluidos %}Esta conciliación deja por fuera {{ excluidos|join:", " }}, así que sus negocios no entran.{% endif %}
+      negocios tiene por facturar {% if abiertas|length > 1 %}entre las conciliaciones en revisión{% else %}en la conciliación en revisión{% endif %}.
+      {% if excluidos %}Ninguna de las conciliaciones en revisión incluye {{ excluidos|join:", " }}, así que sus
+      negocios no entran.{% endif %}
       {% if sin_config %}
       <span class="d-block">
         {{ sin_config|join:", " }} {% if sin_config|length == 1 %}tiene negocios esperando factura pero no tiene{% else %}tienen negocios esperando factura pero no tienen{% endif %}
@@ -96,7 +93,8 @@
         <tbody>
           {% for n in pagina.object_list %}
           <tr>
-            <td><strong>{{ n.ref }}</strong><br><small class="text-muted">{{ n.proyecto }}</small></td>
+            <td><strong>{{ n.ref }}</strong><br><small class="text-muted">{{ n.proyecto }}</small>
+              {% if abiertas|length > 1 %}<br><small class="text-muted">{{ n.conc_label }}</small>{% endif %}</td>
             <td>
               {% for t in n.nombres %}<div>{{ t.identificacion }} <span class="text-muted">{{ t.nombre|truncatechars:26 }}</span></div>{% endfor %}
             </td>
@@ -108,7 +106,7 @@
             </td>
             <td class="text-right">
               {% if n.configurado %}
-              <a class="btn btn-sm btn-primary text-nowrap" href="{% url 'conciliacion-terceros-factura-nueva' %}?conc={{ conciliacion.pk }}&amp;proyecto={{ n.proyecto|urlencode }}&amp;ref={{ n.ref|urlencode }}">Facturar</a>
+              <a class="btn btn-sm btn-primary text-nowrap" href="{% url 'conciliacion-terceros-factura-nueva' %}?conc={{ n.conc_pk }}&amp;proyecto={{ n.proyecto|urlencode }}&amp;ref={{ n.ref|urlencode }}">Facturar</a>
               {% else %}
               <a class="small text-nowrap" href="{% url 'conciliacion-terceros-facturacion' %}"
                  title="{{ n.proyecto }} no tiene facturación configurada: sin empresa, numeración ni cuentas no se puede facturar.">Configurar {{ n.proyecto }}</a>
@@ -118,18 +116,17 @@
           {% empty %}
           <tr><td colspan="6" class="text-muted">
             {% if proyecto_elegido.excluido %}
-              <strong>{{ proyecto_elegido.nombre }}</strong> no entra en esta conciliación: está entre sus proyectos
-              excluidos, así que ninguno de sus negocios se concilia ni se puede facturar desde aquí. Se cambia con
-              los proyectos de Andinasoft en
-              <a href="{% url 'conciliacion-terceros-detalle' conciliacion.pk %}">la ficha de la conciliación</a>.
+              <strong>{{ proyecto_elegido.nombre }}</strong> no entra en ninguna de las conciliaciones en revisión:
+              está excluido en todas, así que sus negocios no se concilian ni se pueden facturar desde aquí. Se
+              cambia con los proyectos de Andinasoft en
+              <a href="{% url 'conciliacion-terceros' %}">la ficha de la conciliación</a> que deba traerlo.
             {% elif filtros.proyecto and not proyecto_elegido %}
               <strong>{{ filtros.proyecto }}</strong> no tiene la facturación configurada, así que desde aquí no se
               puede facturar. Se configura en
               <a href="{% url 'conciliacion-terceros-facturacion' %}">Configuración de facturación</a>.
             {% elif filtros.proyecto and not proyecto_elegido.pendientes %}
-              <strong>{{ proyecto_elegido.nombre }}</strong> no tiene negocios con recaudo sin facturar en esta
-              conciliación{% if abiertas|length > 1 %}; si lo esperabas, mira si están en otra de las conciliaciones en
-              revisión{% endif %}.
+              <strong>{{ proyecto_elegido.nombre }}</strong> no tiene negocios con recaudo sin facturar en
+              {% if abiertas|length > 1 %}ninguna de las conciliaciones en revisión{% else %}la conciliación en revisión{% endif %}.
             {% elif filtros.q or filtros.proyecto %}Ningún negocio coincide con el filtro{% if filtros.ver != 'todos' %} entre los escriturados: mira «Todos los que tienen recaudo»{% endif %}.
             {% elif filtros.ver == 'todos' %}No queda ningún negocio con recaudo sin facturar.
             {% else %}No hay negocios escriturados sin facturar. Mira «Todos los que tienen recaudo» si esperabas alguno.{% endif %}

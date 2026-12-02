@@ -739,29 +739,46 @@ def _facturas_filtradas(request):
     return qs.order_by('-fecha', '-id'), filtros
 
 
-def _conciliacion_para_facturar(request):
-    """(conciliación con la que se factura, todas las que están en revisión). Nada impide tener varias abiertas y
-    los negocios de una no se ven desde la otra, así que se usa la más reciente pero la pantalla deja cambiarla
-    con ?conc=; si no, los negocios de la otra parecen perdidos."""
-    abiertas = list(Conciliacion.objects.filter(estado=Conciliacion.ESTADO_BORRADOR).order_by('-fecha_corte', '-id'))
-    pedida = (request.GET.get('conc') or '').strip()
-    elegida = next((c for c in abiertas if str(c.pk) == pedida), None)
-    return elegida or (abiertas[0] if abiertas else None), abiertas
+def _conciliaciones_abiertas():
+    """Todas las que están en revisión, de la más reciente a la más vieja. Suele haber una por empresa, cada una
+    con sus proyectos, así que lo que falta facturar no es de una sola."""
+    return list(Conciliacion.objects.filter(estado=Conciliacion.ESTADO_BORRADOR)
+                .prefetch_related('fuentes__empresa').order_by('-fecha_corte', '-id'))
 
 
-def _tabs_facturacion(abierta):
+def _etiqueta_conciliacion(conc):
+    """Cómo se nombra una conciliación en pantalla: su corte y las empresas que tiene cargadas, porque varias
+    pueden tener el mismo corte y lo que las distingue es de quién es la contabilidad."""
+    emps = [_empresa_corta(f.empresa.nombre) for f in conc.fuentes.all()]
+    return f'{conc.fecha_corte:%d/%m/%Y}' + (' · ' + ', '.join(emps) if emps else '')
+
+
+def _por_facturar(abiertas):
+    """Los negocios con recaudo sin factura vigente de todas las conciliaciones en revisión, cada uno sabiendo de
+    cuál salió. Un negocio que esté en dos se cuenta una vez, con la del corte más reciente."""
+    facturados = {(f[0], f[1]) for f in FacturaConciliacion.objects
+                  .exclude(estado__in=(FacturaConciliacion.ESTADO_ANULADA, FacturaConciliacion.ESTADO_ERROR))
+                  .values_list('proyecto', 'negocio_ref')}
+    filas, vistos = [], set()
+    for conc in abiertas:
+        for n in _negocios_facturables(conc):
+            k = (n['proyecto'], n['ref'])
+            if k in facturados or k in vistos:
+                continue
+            vistos.add(k)
+            # Copia: lo de `_negocios_facturables` viene de la caché y es de todos.
+            filas.append(dict(n, conc_pk=conc.pk, conc_label=_etiqueta_conciliacion(conc)))
+    return filas
+
+
+def _tabs_facturacion(abiertas, por_facturar=None):
     """Lo que llevan las dos pestañas del módulo: cuántos negocios faltan por facturar y cuántas facturas hay.
-    Las dos pantallas muestran los mismos números, así que se cuentan en un solo sitio."""
-    por_facturar = 0
-    if abierta:
-        ya = {(f[0], f[1]) for f in FacturaConciliacion.objects
-              .exclude(estado__in=(FacturaConciliacion.ESTADO_ANULADA, FacturaConciliacion.ESTADO_ERROR))
-              .values_list('proyecto', 'negocio_ref')}
-        por_facturar = sum(1 for n in _negocios_facturables(abierta) if (n['proyecto'], n['ref']) not in ya)
+    Las dos pantallas muestran los mismos números, así que se cuentan en un solo sitio. `por_facturar` es para
+    quien ya los contó: es el total, no lo que quede después de filtrar la pantalla."""
     return {
-        'tab_por_facturar': por_facturar,
+        'tab_por_facturar': len(_por_facturar(abiertas)) if por_facturar is None else por_facturar,
         'tab_facturado': FacturaConciliacion.objects.exclude(estado=FacturaConciliacion.ESTADO_ANULADA).count(),
-        'tab_sin_conciliacion': abierta is None,
+        'tab_sin_conciliacion': not abiertas,
     }
 
 
@@ -786,12 +803,11 @@ def facturas(request):
                                   estado__in=(FacturaConciliacion.ESTADO_PENDIENTE, FacturaConciliacion.ESTADO_ERROR)).count(),
         'emitir': vigentes.filter(tipo=FacturaConciliacion.TIPO_ALEGRA, estado=FacturaConciliacion.ESTADO_BORRADOR).count(),
     }
-    abierta, _ = _conciliacion_para_facturar(request)
     # Los demás filtros, para no perderlos al cambiar de periodo.
     otros = {k: v for k, v in filtros.items() if k in ('empresa', 'proyecto', 'estado', 'tipo', 'paso', 'q') and v}
     return render(request, 'conciliacion_terceros/facturas.html', {
         'tab': 'facturado',
-        **_tabs_facturacion(abierta),
+        **_tabs_facturacion(_conciliaciones_abiertas()),
         'otros_filtros': '&'.join(f'{k}={quote(v)}' for k, v in otros.items()),
         'filas': filas,
         'pagina': pagina,
@@ -876,30 +892,28 @@ def _negocio_para_facturar(conc, proyecto, ref):
 @require_http_methods(['GET'])
 def facturas_por_facturar(request):
     """
-    Lo que falta facturar: los negocios con recaudo de la conciliación en revisión, sin factura vigente. De aquí
-    arranca el asistente. Por defecto muestra solo los escriturados —que son los que toca facturar— y permite ver
+    Lo que falta facturar: los negocios con recaudo sin factura vigente de TODAS las conciliaciones en revisión.
+    Suele haber una por empresa, cada una con sus proyectos, así que mirar solo una esconde lo de las demás. De
+    aquí arranca el asistente. Por defecto muestra solo los escriturados —los que toca facturar— y permite ver
     todos los que tienen recaudo.
     """
     _guard(request)
-    conc, abiertas = _conciliacion_para_facturar(request)
-    if not conc:
+    abiertas = _conciliaciones_abiertas()
+    if not abiertas:
         messages.error(request, 'No hay una conciliación en revisión: para facturar hay que tener una abierta.')
         return redirect('conciliacion-terceros-facturas')
     filtros = {k: (request.GET.get(k) or '').strip() for k in ('proyecto', 'q', 'ver')}
-    filtros['conc'] = str(conc.pk)
-    # Negocios que ya tienen factura vigente: no vuelven a la lista.
-    facturados = {(f[0], f[1]) for f in FacturaConciliacion.objects
-                  .exclude(estado__in=(FacturaConciliacion.ESTADO_ANULADA, FacturaConciliacion.ESTADO_ERROR))
-                  .values_list('proyecto', 'negocio_ref')}
-    filas = [n for n in _negocios_facturables(conc) if (n['proyecto'], n['ref']) not in facturados]
+    filas = _por_facturar(abiertas)
     total_pendientes = len(filas)
     escriturados = [n for n in filas if n['escriturada']]
     # El filtro trae los proyectos que se pueden facturar —los que tienen configuración—, cada uno con lo que le
-    # pasa en esta conciliación, para que se vea por qué uno no trae nada en vez de parecer que no existe.
-    excluidos = set(conc.proyectos_excluidos or [])
+    # pasa hoy, para que se vea por qué uno no trae nada en vez de parecer que no existe. Un proyecto solo queda
+    # «fuera» si ninguna de las conciliaciones en revisión lo incluye.
     configurados = set(ConfigFacturacion.objects.values_list('proyecto', flat=True))
     pendientes = Counter(n['proyecto'] for n in filas)
-    proyectos = [{'nombre': p, 'pendientes': pendientes.get(p, 0), 'excluido': p in excluidos}
+    fuera = {p for p in engine.proyectos_conciliables()
+             if all(p in (c.proyectos_excluidos or []) for c in abiertas)}
+    proyectos = [{'nombre': p, 'pendientes': pendientes.get(p, 0), 'excluido': p in fuera}
                  for p in engine.proyectos_conciliables() if p in configurados]
     # Los que esperan factura pero no se pueden facturar todavía: se nombran, no se esconden.
     sin_config = sorted({n['proyecto'] for n in filas if n['proyecto'] not in configurados})
@@ -910,19 +924,17 @@ def facturas_por_facturar(request):
     if filtros['q']:
         palabras = filtros['q'].lower().split()
         filas = [n for n in filas if all(w in n['busqueda'] for w in palabras)]
-    nombres = {l.identificacion: l.nombre for l in conc.lineas.filter(
-        identificacion__in={t for n in filas[:400] for t in n['titulares']})}
     pagina = Paginator(filas, 50).get_page(request.GET.get('p') or 1)
+    nombres = {l.identificacion: l.nombre for l in ConciliacionLinea.objects.filter(
+        conciliacion__in=abiertas, identificacion__in={t for n in pagina.object_list for t in n['titulares']})}
     for n in pagina.object_list:
         n['nombres'] = [{'identificacion': t, 'nombre': nombres.get(t, '')} for t in n['titulares']]
         # Sin configuración no hay con qué facturar: la fila lo dice en vez de llevar a un asistente a medias.
         n['configurado'] = n['proyecto'] in configurados
     return render(request, 'conciliacion_terceros/por_facturar.html', {
         'tab': 'por_facturar',
-        **_tabs_facturacion(conc),
-        'conciliacion': conc,
-        # Si hay varias en revisión hay que poder cambiar de una a otra: si no, lo de la otra no aparece.
-        'abiertas': abiertas,
+        **_tabs_facturacion(abiertas, por_facturar=total_pendientes),
+        'abiertas': [{'pk': c.pk, 'etiqueta': _etiqueta_conciliacion(c)} for c in abiertas],
         'pagina': pagina,
         'filtros': filtros,
         'total_pendientes': total_pendientes,
@@ -930,7 +942,7 @@ def facturas_por_facturar(request):
         'proyectos': proyectos,
         # El proyecto filtrado, para explicar el vacío con sus propias palabras cuando no trae nada.
         'proyecto_elegido': next((p for p in proyectos if p['nombre'] == filtros['proyecto']), None),
-        'excluidos': sorted(excluidos),
+        'excluidos': sorted(fuera),
         'sin_config': sin_config,
     })
 
@@ -944,16 +956,25 @@ def factura_nueva(request):
     de la configuración del proyecto y se muestra en texto; se puede cambiar, pero no hay que contestarlo.
     """
     _guard(request)
-    conc, _ = _conciliacion_para_facturar(request)
-    if not conc:
+    abiertas = _conciliaciones_abiertas()
+    if not abiertas:
         messages.error(request, 'No hay una conciliación en revisión: para facturar hay que tener una abierta.')
         return redirect('conciliacion-terceros-facturas')
     proyecto = (request.GET.get('proyecto') or '').strip()
     ref = (request.GET.get('ref') or '').strip()
-    datos = _negocio_para_facturar(conc, proyecto, ref) if proyecto and ref else None
+    # El negocio viene de una conciliación en concreto, pero si llegan sin decir cuál (o cambió) se busca en todas.
+    pedida = (request.GET.get('conc') or '').strip()
+    orden = sorted(abiertas, key=lambda c: str(c.pk) != pedida)
+    conc, datos = abiertas[0], None
+    for candidata in orden if proyecto and ref else []:
+        datos = _negocio_para_facturar(candidata, proyecto, ref)
+        if datos:
+            conc = candidata
+            break
     if not datos:
-        messages.error(request, f'{proyecto} {ref}: ese negocio no está entre los que esperan saldo en la '
-                                f'conciliación al {conc.fecha_corte:%d/%m/%Y}.')
+        cortes = ', '.join(_etiqueta_conciliacion(c) for c in abiertas)
+        messages.error(request, f'{proyecto} {ref}: ese negocio no está entre los que esperan saldo en las '
+                                f'conciliaciones en revisión ({cortes}).')
         return redirect('conciliacion-terceros-facturas')
     cfg = datos['cfg']
     faltantes = cfg.faltantes_alegra() if cfg and cfg.modo == ConfigFacturacion.MODO_ALEGRA else []
