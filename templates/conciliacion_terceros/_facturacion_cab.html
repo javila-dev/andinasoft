@@ -1,0 +1,36 @@
+{% comment %}
+Cabecera del módulo: las dos caras del trabajo —lo que falta facturar y lo ya facturado— son pestañas de una misma
+pantalla, no pantallas distintas. `tab` dice cuál está abierta.
+{% endcomment %}
+<a href="{% url 'conciliacion-terceros' %}" class="small"><i class="fas fa-arrow-left mr-1"></i>Conciliaciones</a>
+<div class="d-flex justify-content-between align-items-center">
+  <h4 class="mt-2 mb-0">Facturación</h4>
+  <a href="{% url 'conciliacion-terceros-facturacion' %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-cog mr-1"></i>Configuración de facturación</a>
+</div>
+<style>
+  /* La pestaña abierta se tiene que ver de lejos: el estilo de Bootstrap casi no se nota sobre este fondo. */
+  .fc-tabs { border-bottom: 1px solid #d5dbd9; }
+  .fc-tabs .nav-link { color: #495057; border: 1px solid transparent; padding: 6px 14px; }
+  .fc-tabs .nav-link:hover { background: #f1f5f4; }
+  .fc-tabs .nav-link.active { color: #1e6b3a; font-weight: 600; background: #fff;
+    border-color: #d5dbd9 #d5dbd9 #fff; box-shadow: inset 0 3px 0 #2f7d4f; }
+  .fc-tabs .nav-link.disabled { color: #adb5bd; }
+</style>
+<ul class="nav nav-tabs fc-tabs mt-3">
+  <li class="nav-item">
+    {% if tab_sin_conciliacion %}
+    <span class="nav-link disabled" title="No hay una conciliación en revisión: para facturar hay que tener una abierta.">
+      Por facturar
+    </span>
+    {% else %}
+    <a class="nav-link {% if tab == 'por_facturar' %}active{% endif %}" href="{% url 'conciliacion-terceros-por-facturar' %}">
+      Por facturar{% if tab_por_facturar %} <span class="badge badge-pill badge-primary">{{ tab_por_facturar }}</span>{% endif %}
+    </a>
+    {% endif %}
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if tab == 'facturado' %}active{% endif %}" href="{% url 'conciliacion-terceros-facturas' %}">
+      Facturado{% if tab_facturado %} <span class="badge badge-pill badge-light border">{{ tab_facturado }}</span>{% endif %}
+    </a>
+  </li>
+</ul>

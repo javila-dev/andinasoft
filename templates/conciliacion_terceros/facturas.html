@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load humanize %}
 
-{% block title %}Facturas de la conciliación{% endblock %}
+{% block title %}Facturación · facturado{% endblock %}
 
 {% block style %}
 <style>
@@ -16,7 +16,6 @@
     font-size: 12px; background: #fff; color: #495057; text-decoration: none; }
   .fc-chip.active { background: #eef5f2; border-color: #9bbfae; font-weight: 600; }
   .fc-filtros { border: 1px solid #d5dbd9; border-radius: 8px; padding: 10px; background: #fbfcfc; }
-  .fc-nueva { border: 1px dashed #b8c4c0; border-radius: 8px; padding: 10px; background: #fafcfb; }
   .fc-res { max-height: 230px; overflow-y: auto; border: 1px solid #e3e7e6; border-radius: 6px; background: #fff; }
   .fc-res a { display: block; padding: 5px 8px; border-bottom: 1px solid #f0f2f1; font-size: 12.5px; color: #212529; text-decoration: none; }
   .fc-res a:hover, .fc-res a:focus { background: #eef5f2; }
@@ -27,12 +26,8 @@
 
 {% block content %}
 <div class="container-fluid py-3">
-  <a href="{% url 'conciliacion-terceros' %}" class="small"><i class="fas fa-arrow-left mr-1"></i>Conciliaciones</a>
-  <div class="d-flex justify-content-between align-items-center">
-    <h4 class="mt-2 mb-0">Facturas</h4>
-    <a href="{% url 'conciliacion-terceros-facturacion' %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-cog mr-1"></i>Configuración de facturación</a>
-  </div>
-  <small class="text-muted d-block" style="max-width: 980px">
+  {% include "conciliacion_terceros/_facturacion_cab.html" %}
+  <small class="text-muted d-block mt-3" style="max-width: 980px">
     Todas las facturas registradas desde la conciliación, en qué va cada una y qué le falta. Desde aquí se registran
     los asientos de una factura ya emitida (costo, cruce y autorretención), incluso si su conciliación ya está cerrada:
     ninguno de esos asientos cambia las cifras de la conciliación.
@@ -69,7 +64,7 @@
   </div>
 
   <div class="row">
-    <div class="col-lg-8 mb-3">
+    <div class="col-12 mb-3">
       <form method="get" class="fc-filtros">
         <input type="hidden" name="paso" value="{{ filtros.paso }}">
         <div class="form-row">
@@ -123,26 +118,6 @@
           </div>
         </div>
       </form>
-    </div>
-
-    <div class="col-lg-4 mb-3">
-      <div class="fc-nueva">
-        <div class="d-flex justify-content-between align-items-center">
-          <strong class="small">Nueva factura</strong>
-          {% if conciliacion_abierta %}<small class="text-muted">corte {{ conciliacion_abierta.fecha_corte|date:"d/m/Y" }}</small>{% endif %}
-        </div>
-        {% if conciliacion_abierta %}
-        <p class="small text-muted mb-2">
-          Se empieza por el negocio, no por el tercero: la lista trae los que tienen recaudo y todavía no se han
-          facturado, con los escriturados primero. Al elegir uno se abre el asistente.
-        </p>
-        <a class="btn btn-sm btn-primary" href="{% url 'conciliacion-terceros-por-facturar' %}">
-          <i class="fas fa-list-ul mr-1" aria-hidden="true"></i>Ver qué falta por facturar{% if por_facturar %} ({{ por_facturar }}){% endif %}
-        </a>
-        {% else %}
-        <p class="small text-muted mb-0">No hay una conciliación en revisión. Para facturar hay que tener una abierta.</p>
-        {% endif %}
-      </div>
     </div>
   </div>
 
