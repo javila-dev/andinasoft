@@ -3,7 +3,7 @@ Motor de conciliación de saldos por tercero: Andinasoft vs contabilidad (Alegra
 
 Una línea por tercero:
 - Andinasoft: lo recaudado de cada negocio repartido en partes iguales entre sus titulares, igual que
-  `ReceiptPaymentBuilder` (ROUND_DOWN y el residuo al primero). Los desistidos al corte esperan $0.
+  `ReceiptPaymentBuilder` (ROUND_DOWN y el residuo al primero). Los desistidos esperan $0.
 - Contabilidad: la suma de sus saldos en las cuentas seleccionadas de cada empresa.
 """
 import datetime
@@ -135,12 +135,7 @@ def snapshot_proyecto(proyecto, corte):
         estado = a['estado'] or ''
         fdes = a['fechadesistimiento']
         fesc = escrituras.get(pk, 'no')
-        if estado.startswith('Desistido') and (fdes is None or fdes <= corte):
-            sit = SIT_DESISTIDA
-        elif fesc != 'no' and (fesc is None or fesc <= corte):
-            sit = SIT_ESCRITURADA
-        else:
-            sit = SIT_ACTIVA
+        sit = situacion_negocio(estado, fesc, corte)
         comp = componentes.get(pk) or {}
         negocios.append({
             'proyecto': proyecto,
@@ -221,8 +216,24 @@ def _participacion(n):
 NO_SUMAN = (SIT_DESISTIDA, SIT_VENTA_ANULADA)
 
 
+def situacion_negocio(estado, fecha_escritura, corte):
+    """En qué situación está el negocio para la conciliación. `fecha_escritura` es la del módulo de promesas
+    ('no' si no está escriturado).
+
+    Un negocio desistido lo está aunque haya desistido después del corte: la conciliación se revisa hoy y hoy ese
+    negocio ya no espera nada. Mirar la fecha dejaba a los desistidos de ayer pidiendo el saldo del corte contra
+    una contabilidad que ya no lo tiene, y eso no es una diferencia que haya que perseguir: lo único que importa
+    de un desistido es si la contabilidad todavía le tiene saldo, y eso se avisa aparte. La fecha se sigue
+    mostrando en la pantalla."""
+    if (estado or '').startswith('Desistido'):
+        return SIT_DESISTIDA
+    if fecha_escritura != 'no' and (fecha_escritura is None or fecha_escritura <= corte):
+        return SIT_ESCRITURADA
+    return SIT_ACTIVA
+
+
 def _suma(n):
-    """Si el negocio suma al saldo esperado: desistidos al corte y ventas anuladas esperan $0."""
+    """Si el negocio suma al saldo esperado: desistidos y ventas anuladas esperan $0."""
     return n['situacion'] not in NO_SUMAN
 
 
