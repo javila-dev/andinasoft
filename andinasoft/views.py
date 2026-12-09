@@ -4344,9 +4344,24 @@ def acciones_venta(request,proyecto,contrato):
                         if cfg.plantilla == 'ExportCBFVegasVenecia':
                             reportlab_kwargs['meses_entrega'] = tiempo_entrega
 
+                        # Las plantillas HTML (ej. Tesoro Escondido) leen el inmueble
+                        # y la fraccion directo del contexto, igual que en el modulo.
+                        try:
+                            parcela_html = int(datos_inmueble.lotenumero)
+                            fraccion_html = None
+                        except (TypeError, ValueError):
+                            fraccion_html = datos_inmueble.lotenumero[-1]
+                            parcela_html = datos_inmueble.lotenumero[:-1]
+                        prorroga_html = request.POST.get('prorroga')
+                        prorroga_html = int(prorroga_html) if prorroga_html else 365
                         html_context = {
                             'proyecto': proyecto,
                             'ctr': obj_ctr,
+                            'inmueble': datos_inmueble,
+                            'parcela': parcela_html,
+                            'fraccion': fraccion_html,
+                            'prorroga': prorroga_html,
+                            'prorroga_letras': Utilidades().numeros_letras(prorroga_html, formato=None).replace('PESOS M/CTE', ''),
                             'fecha_escritura': fecha_escritura,
                             'meses_entrega': meses_entrega,
                             'oficina': oficina,
