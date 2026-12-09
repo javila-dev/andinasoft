@@ -1,0 +1,11 @@
+{% if n.tipo == 'horas' %}
+  <div><strong>{{ n.fecha|date:"l j \d\e F" }}</strong> · entró {{ n.hora_entrada|time:"g:i a" }}{% if n.almuerzo_desde %}, almorzó de {{ n.almuerzo_desde|time:"g:i a" }} a {{ n.almuerzo_hasta|time:"g:i a" }}{% endif %} y salió {{ n.hora_salida|time:"g:i a" }}
+    <span class="text-muted">({{ n.trabajado_texto }})</span>
+  </div>
+  {% if n.horario_aplicado %}<div class="small text-muted"><i class="far fa-clock mr-1"></i>Su horario: {{ n.horario_aplicado }}</div>{% endif %}
+  <div>{% for nombre, h in n.detalle_legible %}<span class="nn-chip">{{ h|floatformat:"-2" }} h · {{ nombre }}</span>{% endfor %}</div>
+{% else %}
+  <div><strong>{{ n.get_concepto_display }}</strong> · {{ n.dias }} día{{ n.dias|pluralize }}</div>
+  <div class="text-muted small">Del {{ n.fecha|date:"j \d\e F" }} al {{ n.fecha_fin|date:"j \d\e F \d\e Y" }}</div>
+{% endif %}
+{% if n.observacion %}<div class="small text-muted mt-1"><i class="far fa-comment mr-1"></i>{{ n.observacion }}</div>{% endif %}

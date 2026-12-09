@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     'conciliacion_terceros',
     'chatwoot_panel',
     'telefonia',
+    'novedades_nomina',
 ]
 
 TEMPUS_DOMINUS_LOCALIZE = True

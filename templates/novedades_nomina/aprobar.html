@@ -1,0 +1,149 @@
+{% extends 'base.html' %}
+
+{% block title %}Aprobar novedades{% endblock %}
+
+{% block style %}{% include 'novedades_nomina/_estilos.html' %}
+<style>
+  .nn-fila { display: flex; gap: 12px; padding: 12px 14px; border-top: 1px solid #eef1f0; }
+  .nn-fila input[type=checkbox] { width: 18px; height: 18px; margin-top: 3px; flex: none; }
+  .nn-barra { position: sticky; top: 0; z-index: 5; background: #fff; border: 1px solid #e3e8e6; border-radius: 10px; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 nn-wrap">
+  <a href="{% url 'novedades-nomina-inicio' %}" class="small text-muted"><i class="fas fa-arrow-left mr-1"></i>Novedades de nómina</a>
+  <div class="d-flex justify-content-between align-items-start flex-wrap mt-1">
+    <div>
+      <h4 class="mb-0">Por aprobar</h4>
+      <div class="nn-sub">Al aprobar, la novedad se registra de una vez en la quincena abierta de Aleluya.</div>
+    </div>
+    <a href="{% url 'novedades-nomina-equipos' %}" class="btn btn-outline-secondary btn-sm mt-2"><i class="fas fa-users mr-1"></i>Equipos</a>
+  </div>
+
+  {% include 'novedades_nomina/_mensajes.html' %}
+
+  {% if con_error %}
+  <h6 class="mt-4 mb-2 text-danger"><i class="fas fa-exclamation-triangle mr-1"></i>Aprobadas que Aleluya no recibió</h6>
+  <div class="nn-card border-danger">
+    {% for n in con_error %}
+    <div class="p-3 {% if not forloop.first %}border-top{% endif %}">
+      <div class="d-flex justify-content-between flex-wrap">
+        <div class="pr-3">
+          <div class="font-weight-bold">{{ n.trabajador.nombre }}</div>
+          {% include 'novedades_nomina/_novedad_detalle.html' %}
+          <div class="small text-danger mt-1">{% if n.estado == 'enviando' %}Se estaba enviando y no terminó. Revisa en Aleluya antes de reintentar.{% else %}{{ n.error }}{% endif %}</div>
+        </div>
+        {% if n.estado == 'error' %}
+        <div class="mt-2 text-nowrap">
+          <form method="post" action="{% url 'novedades-nomina-reintentar' n.pk %}" class="d-inline">{% csrf_token %}
+            <button class="btn btn-sm btn-outline-primary"><i class="fas fa-redo mr-1"></i>Reintentar</button>
+          </form>
+          <form method="post" action="{% url 'novedades-nomina-descartar' n.pk %}" class="d-inline" onsubmit="return confirm('¿Descartar? No se registrará en Aleluya.')">{% csrf_token %}
+            <button class="btn btn-sm btn-link text-muted">Descartar</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if grupos %}
+  <form method="post" id="form-aprobar" class="mt-4">
+    {% csrf_token %}
+    <div class="nn-barra p-2 mb-3 d-flex align-items-center flex-wrap">
+      <div class="custom-control custom-checkbox mr-3 ml-1">
+        <input type="checkbox" class="custom-control-input" id="todas" checked>
+        <label class="custom-control-label" for="todas"><span id="cuenta">{{ total_pendientes }}</span> de {{ total_pendientes }} seleccionadas</label>
+      </div>
+      <div class="ml-auto">
+        <button type="button" class="btn btn-outline-danger btn-sm" data-toggle="collapse" data-target="#caja-rechazo">Rechazar</button>
+        <button type="submit" name="accion" value="aprobar" class="btn btn-success btn-sm"><i class="fas fa-check mr-1"></i>Aprobar y enviar a Aleluya</button>
+      </div>
+      <div class="collapse w-100" id="caja-rechazo">
+        <div class="d-flex mt-2">
+          <input type="text" name="motivo" class="form-control form-control-sm mr-2" maxlength="500" placeholder="¿Por qué la rechazas? El supervisor verá este mensaje">
+          <button type="submit" name="accion" value="rechazar" class="btn btn-danger btn-sm text-nowrap">Rechazar seleccionadas</button>
+        </div>
+      </div>
+    </div>
+
+    {% for trabajador, novedades in grupos %}
+    <div class="nn-card mb-3">
+      <div class="nn-persona">
+        <div class="nn-avatar">{{ trabajador.iniciales }}</div>
+        <div>
+          <div class="nn-nombre">{{ trabajador.nombre }}</div>
+          <small>{{ trabajador.cargo|default:"" }}{% if trabajador.cargo %} · {% endif %}{{ trabajador.empresa }}</small>
+        </div>
+      </div>
+      {% for n in novedades %}
+      <label class="nn-fila mb-0">
+        <input type="checkbox" name="ids" value="{{ n.pk }}" class="nn-check" checked>
+        <div class="flex-grow-1">
+          {% include 'novedades_nomina/_novedad_detalle.html' %}
+          <div class="small text-muted mt-1">Reportó {{ n.creado_por.get_full_name|default:n.creado_por.username }} · {{ n.creado_en|date:"j M, g:i a" }}</div>
+        </div>
+      </label>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </form>
+  {% else %}
+  <div class="nn-card nn-vacio mt-4"><i class="fas fa-check-circle"></i>No hay novedades esperando aprobación.</div>
+  {% endif %}
+
+  {% if recientes %}
+  <h6 class="mt-4 mb-2">Revisadas recientemente</h6>
+  <div class="nn-card">
+    <div class="table-responsive">
+      <table class="table table-sm mb-0 small">
+        <thead class="thead-light"><tr><th>Empleado</th><th>Novedad</th><th>Estado</th><th>Revisó</th></tr></thead>
+        <tbody>
+          {% for n in recientes %}
+          <tr>
+            <td>{{ n.trabajador.nombre }}</td>
+            <td>{{ n.resumen }} · {{ n.fecha|date:"j M" }}</td>
+            <td><span class="badge badge-{{ n.color_estado }}">{{ n.get_estado_display }}</span>{% if n.periodo_aleluya %} <span class="text-muted">quincena {{ n.periodo_aleluya }}</span>{% endif %}{% if n.motivo_rechazo %}<div class="text-muted">{{ n.motivo_rechazo }}</div>{% endif %}</td>
+            <td>{{ n.revisado_por.get_full_name|default:n.revisado_por.username }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block jsbottom %}
+<script>
+(function () {
+  var todas = document.getElementById('todas');
+  if (!todas) return;
+  var checks = document.querySelectorAll('.nn-check');
+  var cuenta = document.getElementById('cuenta');
+  function contar() {
+    var n = Array.prototype.filter.call(checks, function (c) { return c.checked; }).length;
+    cuenta.textContent = n;
+    todas.checked = n === checks.length;
+    todas.indeterminate = n > 0 && n < checks.length;
+  }
+  todas.addEventListener('change', function () { checks.forEach(function (c) { c.checked = todas.checked; }); contar(); });
+  checks.forEach(function (c) { c.addEventListener('change', contar); });
+  // Enter en el motivo debe rechazar, no aprobar (el primer boton del formulario es el de aprobar).
+  document.querySelector('[name=motivo]').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); document.querySelector('button[value=rechazar]').click(); }
+  });
+  var enviando = false;
+  document.getElementById('form-aprobar').addEventListener('submit', function (e) {
+    var n = Array.prototype.filter.call(checks, function (c) { return c.checked; }).length;
+    if (!n) { e.preventDefault(); alert('Selecciona al menos una novedad.'); return; }
+    if (enviando) { e.preventDefault(); return; }
+    enviando = true;
+  });
+})();
+</script>
+{% endblock %}

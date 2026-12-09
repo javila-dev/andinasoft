@@ -1,0 +1,78 @@
+{% extends 'base.html' %}
+
+{% block title %}Novedades de nómina{% endblock %}
+
+{% block style %}{% include 'novedades_nomina/_estilos.html' %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 nn-wrap">
+  <div class="d-flex justify-content-between align-items-start flex-wrap">
+    <div>
+      <h4 class="mb-0">Novedades de nómina</h4>
+      <div class="nn-sub">Reporta las horas extra y ausencias de tu equipo. Gerencia las aprueba y quedan en Aleluya.</div>
+    </div>
+    {% if aprobador %}
+    <div class="mt-2">
+      <a href="{% url 'novedades-nomina-aprobar' %}" class="btn btn-primary btn-sm">
+        <i class="fas fa-check-double mr-1"></i>Por aprobar {% if por_aprobar %}<span class="badge badge-light ml-1">{{ por_aprobar }}</span>{% endif %}
+      </a>
+      <a href="{% url 'novedades-nomina-equipos' %}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-users mr-1"></i>Equipos</a>
+      <a href="{% url 'novedades-nomina-centros' %}" class="btn btn-outline-secondary btn-sm"><i class="fas fa-clock mr-1"></i>Centros y horarios</a>
+    </div>
+    {% endif %}
+  </div>
+
+  {% include 'novedades_nomina/_mensajes.html' %}
+
+  <h6 class="mt-4 mb-2">Mi equipo</h6>
+  {% if equipo %}
+  <div class="row">
+    {% for t in equipo %}
+    <div class="col-md-6 mb-2">
+      <div class="nn-card nn-persona">
+        <div class="nn-avatar">{{ t.iniciales }}</div>
+        <div class="flex-grow-1">
+          <div class="nn-nombre">{{ t.nombre }}</div>
+          <small>{{ t.cargo|default:t.empresa }}{% if t.pendientes %} · {{ t.pendientes }} esperando aprobación{% endif %}</small>
+          {% if not t.horario_propio and not t.centro_id %}<div><small class="text-danger">Sin horario: solo se le pueden reportar ausencias</small></div>{% endif %}
+        </div>
+        <a href="{% url 'novedades-nomina-reportar' t.pk %}" class="btn btn-sm btn-success">Reportar</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="nn-card nn-vacio">
+    <i class="fas fa-users"></i>
+    Todavía no tienes personas a cargo en este módulo.<br>
+    {% if aprobador %}Asígnalas en <a href="{% url 'novedades-nomina-equipos' %}">Equipos</a>.{% else %}Pídele a Gestión Humana que te las asigne.{% endif %}
+  </div>
+  {% endif %}
+
+  <h6 class="mt-4 mb-2">Lo que he reportado</h6>
+  <div class="nn-card">
+    {% for n in reportadas %}
+    <div class="d-flex justify-content-between align-items-start p-3 {% if not forloop.last %}border-bottom{% endif %}">
+      <div class="pr-3">
+        <div class="small text-muted">{{ n.trabajador.nombre }}</div>
+        {% include 'novedades_nomina/_novedad_detalle.html' %}
+        {% if n.estado == 'rechazada' and n.motivo_rechazo %}
+        <div class="small text-danger mt-1"><i class="fas fa-reply mr-1"></i>{{ n.motivo_rechazo }}</div>
+        {% endif %}
+      </div>
+      <div class="text-right" style="min-width: 150px">
+        <span class="badge badge-{{ n.color_estado }}">{% if n.estado == 'error' %}Aprobada{% else %}{{ n.get_estado_display }}{% endif %}</span>
+        {% if n.estado == 'pendiente' %}
+        <form method="post" action="{% url 'novedades-nomina-anular' n.pk %}" class="mt-1" onsubmit="return confirm('¿Borrar esta novedad?')">
+          {% csrf_token %}
+          <button class="btn btn-link btn-sm p-0 text-muted">Borrar</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% empty %}
+    <div class="nn-vacio"><i class="far fa-clipboard"></i>Aún no has reportado novedades.</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

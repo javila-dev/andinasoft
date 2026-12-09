@@ -2,11 +2,15 @@ import requests, base64, json, datetime, os
 
 DIR = os.path.dirname(os.path.abspath(__file__))
 
+# Credenciales de la API de Aleluya. Se pueden sobreescribir por variables de entorno.
+ALELUYA_USER = os.getenv('ALELUYA_USER', 'jorgeavila@somosandina.co')
+ALELUYA_API_TOKEN = os.getenv('ALELUYA_API_TOKEN', '632e08251a8322c1fc7ae6e7388162ed')
+
 class bearer_token():
-    
+
     def __init__(self):
-        self.user = 'jorgeavila@somosandina.co'
-        self.api_token = '632e08251a8322c1fc7ae6e7388162ed'
+        self.user = ALELUYA_USER
+        self.api_token = ALELUYA_API_TOKEN
         self.token = None
         self.expires = None
         self._load_token_from_disk()

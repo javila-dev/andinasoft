@@ -1,0 +1,307 @@
+{% extends 'base.html' %}
+
+{% block title %}Reportar novedad{% endblock %}
+
+{% block style %}{% include 'novedades_nomina/_estilos.html' %}
+<style>
+  .nn-turno { border: 1px solid #e3e8e6; border-radius: 10px; padding: 14px; margin-bottom: 10px; background: #fff; }
+  .nn-turno .nn-resultado { min-height: 24px; margin-top: 8px; }
+  .nn-quitar { color: #adb5bd; }
+  .nn-quitar:hover { color: #dc3545; }
+  .nn-seccion { display: none; }
+  .nn-seccion.visible { display: block; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 nn-wrap">
+  <a href="{% url 'novedades-nomina-inicio' %}" class="small text-muted"><i class="fas fa-arrow-left mr-1"></i>Volver a mi equipo</a>
+
+  <div class="nn-card nn-persona mt-2">
+    <div class="nn-avatar">{{ trabajador.iniciales }}</div>
+    <div>
+      <div class="nn-nombre">{{ trabajador.nombre }}</div>
+      <small>{{ trabajador.cargo|default:"" }}{% if trabajador.cargo %} · {% endif %}{{ trabajador.empresa }}</small>
+    </div>
+  </div>
+
+  {% include 'novedades_nomina/_mensajes.html' %}
+
+  <div class="nn-paso mt-4 mb-2">Paso 1 · ¿Qué quieres reportar?</div>
+  <div class="row">
+    <div class="col-md-6 mb-2">
+      <label class="nn-opcion" data-seccion="horas">
+        <input type="radio" name="que">
+        <i class="fas fa-user-clock"></i>
+        <div class="nn-titulo">Horas extra o trabajo de noche / domingo</div>
+        <div class="nn-ayuda">Se quedó más tiempo, trabajó de noche, un domingo o un festivo.</div>
+      </label>
+    </div>
+    <div class="col-md-6 mb-2">
+      <label class="nn-opcion" data-seccion="ausencia">
+        <input type="radio" name="que">
+        <i class="fas fa-calendar-times"></i>
+        <div class="nn-titulo">No vino a trabajar</div>
+        <div class="nn-ayuda">Vacaciones, incapacidad, permiso o una falta.</div>
+      </label>
+    </div>
+  </div>
+
+  {# ---------------- HORAS ---------------- #}
+  <form method="post" id="form-horas" class="nn-seccion" data-seccion="horas">
+    {% csrf_token %}
+    <input type="hidden" name="tipo" value="horas">
+    <input type="hidden" name="turnos" id="turnos-json">
+
+    {% if horario %}
+    <div class="nn-paso mt-4 mb-1">Paso 2 · ¿Qué día y a qué horas trabajó?</div>
+    <p class="small text-muted mb-2">
+      Escribe a qué hora entró, su almuerzo y a qué hora salió. Nosotros lo comparamos con su horario
+      y calculamos las horas extra y los recargos. Un renglón por cada día.
+    </p>
+    <details class="small mb-3">
+      <summary class="text-success">Ver su horario normal ({{ trabajador.origen_horario|lower }})</summary>
+      <ul class="list-unstyled mb-0 mt-1 ml-3">
+        {% for nombre, dia in horario %}<li><strong>{{ nombre }}:</strong> {% if dia %}{{ dia.texto }}{% else %}<span class="text-muted">descanso</span>{% endif %}</li>{% endfor %}
+      </ul>
+    </details>
+
+    <div id="turnos"></div>
+    <button type="button" class="btn btn-outline-success btn-sm" id="agregar-turno"><i class="fas fa-plus mr-1"></i>Agregar otro día</button>
+
+    <div class="form-group mt-3">
+      <label class="small mb-1" for="obs-horas">Comentario para quien aprueba <span class="text-muted">(opcional)</span></label>
+      <input type="text" name="observacion" id="obs-horas" class="form-control" maxlength="500" placeholder="Ej: inventario de fin de mes">
+    </div>
+    <button class="btn btn-success" type="submit"><i class="fas fa-paper-plane mr-1"></i>Enviar para aprobación</button>
+    {% else %}
+    <div class="alert alert-warning mt-4">
+      {{ trabajador.nombre }} todavía no tiene horario de trabajo, así que no se le pueden calcular horas extra.
+      Pídele a Gestión Humana que le asigne un centro de trabajo o un horario.
+    </div>
+    {% endif %}
+  </form>
+
+  <template id="tpl-turno">
+    <div class="nn-turno">
+      <div class="form-row align-items-end">
+        <div class="col-md-3 mb-2">
+          <label class="small mb-1">Día</label>
+          <input type="date" class="form-control" data-campo="fecha" min="{{ minimo|date:'Y-m-d' }}" max="{{ hoy|date:'Y-m-d' }}" required>
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <label class="small mb-1">Entró</label>
+          <input type="time" class="form-control" data-campo="entrada" required>
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <label class="small mb-1">Salió a almorzar</label>
+          <input type="time" class="form-control" data-campo="almuerzo_desde">
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <label class="small mb-1">Volvió</label>
+          <input type="time" class="form-control" data-campo="almuerzo_hasta">
+        </div>
+        <div class="col-6 col-md-2 mb-2">
+          <label class="small mb-1">Salió</label>
+          <input type="time" class="form-control" data-campo="salida" required>
+        </div>
+        <div class="col-md-1 mb-2 text-right">
+          <button type="button" class="btn btn-link nn-quitar" title="Quitar este día" aria-label="Quitar este día"><i class="fas fa-trash-alt"></i></button>
+        </div>
+      </div>
+      <div class="nn-horario-dia small text-muted"></div>
+      <div class="nn-compensa mt-2" style="display:none">
+        <div class="small mb-1">Ese día le tocaba descansar. <strong>¿Se le va a dar otro día de descanso a cambio?</strong></div>
+        <div class="btn-group btn-group-toggle nn-segmento d-flex">
+          <label class="btn btn-outline-secondary btn-sm w-50">
+            <input type="radio" value="si" data-campo="compensado"> Sí, se le compensa otro día
+          </label>
+          <label class="btn btn-outline-secondary btn-sm w-50">
+            <input type="radio" value="no" data-campo="compensado"> No, se le pagan como extra
+          </label>
+        </div>
+      </div>
+      <div class="nn-resultado small"></div>
+    </div>
+  </template>
+
+  {# ---------------- AUSENCIA ---------------- #}
+  <form method="post" id="form-ausencia" class="nn-seccion" data-seccion="ausencia">
+    {% csrf_token %}
+    <input type="hidden" name="tipo" value="ausencia">
+
+    <div class="nn-paso mt-4 mb-2">Paso 2 · ¿Por qué no vino?</div>
+    <div class="row">
+      {% for codigo, nombre, icono in ausencias_comunes %}
+      <div class="col-6 col-md-4 mb-2">
+        <label class="nn-opcion nn-ausencia">
+          <input type="radio" name="concepto" value="{{ codigo }}">
+          <i class="fas {{ icono }}"></i>
+          <div class="nn-titulo">{{ nombre }}</div>
+        </label>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="form-group">
+      <label class="small mb-1" for="concepto-otro">¿Es otra cosa? Escógela aquí</label>
+      <select name="concepto_otro" id="concepto-otro" class="form-control">
+        <option value="">— Otro tipo de licencia —</option>
+        {% for codigo, nombre in ausencias_otras %}<option value="{{ codigo }}">{{ nombre }}</option>{% endfor %}
+      </select>
+    </div>
+
+    <div class="nn-paso mt-4 mb-2">Paso 3 · ¿Qué días?</div>
+    <div class="form-row">
+      <div class="col-6 col-md-4 mb-2">
+        <label class="small mb-1" for="aus-desde">Primer día que no vino</label>
+        <input type="date" name="desde" id="aus-desde" class="form-control" required>
+      </div>
+      <div class="col-6 col-md-4 mb-2">
+        <label class="small mb-1" for="aus-hasta">Último día que no vino</label>
+        <input type="date" name="hasta" id="aus-hasta" class="form-control" required>
+      </div>
+      <div class="col-md-4 mb-2 d-flex align-items-end">
+        <div id="aus-dias" class="text-muted pb-2"></div>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="small mb-1" for="obs-aus">Comentario para quien aprueba <span class="text-muted">(opcional)</span></label>
+      <input type="text" name="observacion" id="obs-aus" class="form-control" maxlength="500" placeholder="Ej: incapacidad de la EPS n.º 12345">
+    </div>
+    <button class="btn btn-success" type="submit"><i class="fas fa-paper-plane mr-1"></i>Enviar para aprobación</button>
+  </form>
+</div>
+{% endblock %}
+
+{% block jsbottom %}
+<script>
+(function () {
+  var csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+
+  // Paso 1: mostrar la seccion escogida
+  document.querySelectorAll('.nn-opcion[data-seccion]').forEach(function (op) {
+    op.addEventListener('click', function () {
+      document.querySelectorAll('.nn-opcion[data-seccion]').forEach(function (o) { o.classList.toggle('activa', o === op); });
+      document.querySelectorAll('form.nn-seccion').forEach(function (f) { f.classList.toggle('visible', f.dataset.seccion === op.dataset.seccion); });
+      if (op.dataset.seccion === 'horas' && !document.querySelector('#turnos .nn-turno')) agregarTurno();
+    });
+  });
+
+  // ---- Horas ----
+  var cont = document.getElementById('turnos');
+  var tpl = document.getElementById('tpl-turno');
+  var botonAgregar = document.getElementById('agregar-turno');
+  var n = 0;
+
+  function marcarSegmento(nodo) {
+    nodo.querySelectorAll('.nn-segmento label').forEach(function (l) {
+      var marcado = l.querySelector('input').checked;
+      l.classList.toggle('active', marcado);
+      l.classList.toggle('btn-success', marcado);
+      l.classList.toggle('btn-outline-secondary', !marcado);
+    });
+  }
+
+  function agregarTurno() {
+    if (!cont) return;
+    var nodo = tpl.content.firstElementChild.cloneNode(true);
+    n += 1;
+    nodo.querySelectorAll('[data-campo=compensado]').forEach(function (r) {
+      r.name = 'compensado-' + n;
+      r.addEventListener('change', function () { marcarSegmento(nodo); });
+    });
+    nodo.querySelector('.nn-quitar').addEventListener('click', function () {
+      if (cont.children.length > 1) { nodo.remove(); }
+    });
+    nodo.querySelectorAll('input').forEach(function (i) { i.addEventListener('change', programar); });
+    cont.appendChild(nodo);
+  }
+  if (botonAgregar) botonAgregar.addEventListener('click', agregarTurno);
+
+  function valor(t, campo) { var el = t.querySelector('[data-campo=' + campo + ']'); return el ? el.value : ''; }
+  function leerTurnos() {
+    return Array.prototype.map.call(cont.querySelectorAll('.nn-turno'), function (t) {
+      var comp = t.querySelector('[data-campo=compensado]:checked');
+      return {
+        fecha: valor(t, 'fecha'), entrada: valor(t, 'entrada'), salida: valor(t, 'salida'),
+        almuerzo_desde: valor(t, 'almuerzo_desde'), almuerzo_hasta: valor(t, 'almuerzo_hasta'),
+        compensado: comp ? comp.value : ''
+      };
+    });
+  }
+
+  var reloj = null;
+  function programar() { clearTimeout(reloj); reloj = setTimeout(calcular, 250); }
+
+  function esc(t) { var d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+
+  function calcular() {
+    var turnos = leerTurnos();
+    var nodos = cont.querySelectorAll('.nn-turno');
+    fetch('{% url "novedades-nomina-calcular" trabajador.pk %}', {
+      method: 'POST', headers: {'X-CSRFToken': csrf, 'Content-Type': 'application/json'},
+      body: JSON.stringify(turnos)
+    }).then(function (r) { return r.json(); }).then(function (data) {
+      data.filas.forEach(function (fila, i) {
+        var nodo = nodos[i];
+        if (!nodo) return;
+        var caja = nodo.querySelector('.nn-resultado');
+        var horario = nodo.querySelector('.nn-horario-dia');
+        var compensa = nodo.querySelector('.nn-compensa');
+        var t = turnos[i];
+        compensa.style.display = fila.descanso ? '' : 'none';
+        horario.innerHTML = fila.horario ? '<i class="far fa-clock mr-1"></i>Su horario: ' + esc(fila.horario) : '';
+        if (!t.fecha || !t.entrada || !t.salida) { caja.innerHTML = ''; return; }
+        if (fila.falta_compensar) { caja.innerHTML = ''; return; }
+        if (fila.error) { caja.innerHTML = '<span class="nn-chip nn-alerta">' + esc(fila.error) + '</span>'; return; }
+        var html = '<span class="text-muted mr-1">Trabajó ' + esc(fila.trabajado) + ' &rarr;</span>';
+        fila.detalle.forEach(function (d) { html += '<span class="nn-chip">' + d.horas + ' h · ' + esc(d.nombre) + '</span>'; });
+        caja.innerHTML = html;
+      });
+    });
+  }
+
+  document.getElementById('form-horas').addEventListener('submit', function (e) {
+    if (!cont) { e.preventDefault(); return; }
+    var turnos = leerTurnos();
+    var falta = turnos.some(function (t) { return !t.fecha || !t.entrada || !t.salida; });
+    if (falta) { e.preventDefault(); alert('Completa el día, la hora de entrada y la de salida de cada renglón.'); return; }
+    var sinCompensar = Array.prototype.some.call(cont.querySelectorAll('.nn-turno'), function (nodo, i) {
+      return nodo.querySelector('.nn-compensa').style.display !== 'none' && !turnos[i].compensado;
+    });
+    if (sinCompensar) { e.preventDefault(); alert('Hay un día de descanso trabajado: responde si se le va a compensar con otro día.'); return; }
+    document.getElementById('turnos-json').value = JSON.stringify(turnos);
+  });
+
+  // ---- Ausencia ----
+  var otro = document.getElementById('concepto-otro');
+  document.querySelectorAll('.nn-ausencia').forEach(function (op) {
+    op.addEventListener('click', function () {
+      document.querySelectorAll('.nn-ausencia').forEach(function (o) { o.classList.toggle('activa', o === op); });
+      otro.value = '';
+    });
+  });
+  otro.addEventListener('change', function () {
+    if (!otro.value) return;
+    document.querySelectorAll('.nn-ausencia').forEach(function (o) { o.classList.remove('activa'); o.querySelector('input').checked = false; });
+  });
+
+  var desde = document.getElementById('aus-desde'), hasta = document.getElementById('aus-hasta'), dias = document.getElementById('aus-dias');
+  function contarDias() {
+    if (desde.value && !hasta.value) hasta.value = desde.value;
+    hasta.min = desde.value;
+    if (!desde.value || !hasta.value) { dias.textContent = ''; return; }
+    var d = Math.round((new Date(hasta.value) - new Date(desde.value)) / 86400000) + 1;
+    dias.textContent = d > 0 ? d + (d === 1 ? ' día' : ' días') : 'Revisa las fechas';
+  }
+  desde.addEventListener('change', contarDias);
+  hasta.addEventListener('change', contarDias);
+
+  document.getElementById('form-ausencia').addEventListener('submit', function (e) {
+    if (!document.querySelector('.nn-ausencia input:checked') && !otro.value) {
+      e.preventDefault(); alert('Escoge por qué no vino.');
+    }
+  });
+})();
+</script>
+{% endblock %}
