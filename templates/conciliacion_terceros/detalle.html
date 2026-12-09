@@ -475,7 +475,7 @@
   <div class="card v-adj" style="display:none">
     <div class="card-body p-2 ct-tabla-wrap">
       <table id="tabla-adj" class="display compact" style="width:100%">
-        <thead><tr><th>Proyecto</th><th>Negocio</th><th>Estado en Andinasoft</th><th>Titulares</th><th class="num">Andinasoft</th><th class="num">Contabilidad</th><th class="num">Diferencia</th><th>Resultado</th><th>Revisados</th></tr></thead>
+        <thead><tr><th>Proyecto</th><th>Negocio</th><th>Estado en Andinasoft</th><th>Titulares</th><th class="num">Andinasoft</th><th class="num">Contabilidad</th><th class="num">Diferencia</th><th>Resultado</th><th class="num">Facturado</th><th>Revisados</th></tr></thead>
       </table>
     </div>
   </div>
@@ -967,7 +967,7 @@
     ADJS = []; BY_ADJ = {};
     function crear(n) {
       var k = claveAdj(n.proyecto, n.ref);
-      if (!BY_ADJ[k]) { BY_ADJ[k] = { key: k, proyecto: n.proyecto, ref: n.ref, n: n, suma: n.suma, facturado: 0, novaciones: [], filas: {} }; ADJS.push(BY_ADJ[k]); }
+      if (!BY_ADJ[k]) { BY_ADJ[k] = { key: k, proyecto: n.proyecto, ref: n.ref, n: n, suma: n.suma, facturado: 0, facturas: [], novaciones: [], filas: {} }; ADJS.push(BY_ADJ[k]); }
     }
     LINEAS.forEach(function (l) { l.negocios.forEach(function (n) { if (n.situacion !== 'factura' && n.situacion !== 'novada') crear(n); }); });
     LINEAS.forEach(function (l) { l.negocios.forEach(function (n) { if (n.situacion === 'novada' && claveNegocio(n) === claveAdj(n.proyecto, n.ref)) crear(n); }); });
@@ -991,7 +991,11 @@
       l.negocios.forEach(function (n) {
         if (n.situacion !== 'factura') return;
         var m = mios.filter(function (x) { return x.adj.proyecto === n.proyecto && x.adj.ref === n.negocio_ref; })[0];
-        if (m) { m.esperado += Number(n.valor); m.adj.facturado -= Number(n.valor); }
+        if (m) {
+          m.esperado += Number(n.valor); m.adj.facturado -= Number(n.valor);
+          // El número de cada factura, para poder verlas sin abrir el negocio.
+          if (m.adj.facturas.indexOf(n.ref) < 0) m.adj.facturas.push(n.ref);
+        }
       });
       var cuentan = mios.filter(function (x) { return x.suma; });
       if (!cuentan.length) cuentan = mios;  // solo desistidos/anulados: el saldo queda en ellos
@@ -1015,7 +1019,8 @@
           && fs.some(function (f) { return f.l.estado === 'justificado'; })) a.resultado = 'justificado';
       a.revisados = fs.filter(function (f) { return f.l.estado === 'cuadrado' || f.l.revision !== 'pendiente'; }).length;
       a.n_titulares = fs.length;
-      a._texto = [a.proyecto, a.ref, a.n.estado, a.n.origen, a.n.situacion_label].concat(fs.map(function (f) { return f.l.identificacion + ' ' + f.l.nombre; }))
+      a._texto = [a.proyecto, a.ref, a.n.estado, a.n.origen, a.n.situacion_label,
+                  a.facturado ? 'facturado ' + a.facturas.join(' ') : 'sin facturar'].concat(fs.map(function (f) { return f.l.identificacion + ' ' + f.l.nombre; }))
         .concat((a.novaciones || []).map(function (o) { return o.proyecto + ' ' + o.ref; })).join(' ').toLowerCase();  // buscar ADJ86 lleva a su destino
     });
     adjSucio = false;
@@ -1061,6 +1066,11 @@
         { data: 'contable', className: 'num', render: function (v, t, a) { return t === 'display' ? money(v) + (a.repartido ? ' <i class="fas fa-random text-muted" title="Algún titular tiene saldo repartido con otros negocios"></i>' : '') : Number(v); } },
         { data: 'dif', className: 'num', render: function (v, t) { return t === 'display' ? money(v) : Math.abs(Number(v)); } },
         { data: 'resultado', render: function (v) { return '<span class="ct-dot st-' + v + '"></span>' + esc(RESULTADOS[v]); } },
+        { data: 'facturado', className: 'num', render: function (v, t, a) {
+            if (t !== 'display') return Number(v);
+            if (!Number(v)) return '<span class="text-muted">Sin facturar</span>';
+            return '<span class="ct-ok" title="' + esc(a.facturas.join(' \u00b7 ')) + '">' +
+              '<i class="fas fa-file-invoice mr-1" aria-hidden="true"></i>' + money(v) + '</span>'; } },
         { data: null, render: function (a, t) { return t === 'display' ? (a.revisados === a.n_titulares ? '<span class="rev-ok">' : '<span class="rev-pendiente">') + a.revisados + ' de ' + a.n_titulares + '</span>' : a.revisados / (a.n_titulares || 1); } }
       ]
     });
