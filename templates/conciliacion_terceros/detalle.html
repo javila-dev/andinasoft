@@ -167,6 +167,8 @@
   #tabla-adj tr.ct-nosuma td { color: #7d8a86; }
   .ct-tit-lista { max-width: 260px; }
   .ct-tit-lista div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ct-releer { background: #f1f5f3; border-radius: 6px; padding: 8px 12px; }
+  .ct-releer.ct-releido { background: #e8f0fb; }
   .ct-adjm table { font-size: 12px; }
   .ct-adjm td, .ct-adjm th { vertical-align: middle; padding: 5px 8px; }
   .ct-adjm tfoot td { font-weight: 700; border-top: 2px solid #d5dbd9; }
@@ -765,7 +767,8 @@
       </div>
       <div class="modal-body ct-ficha ct-adjm">
         <div id="ma-balance" class="ct-balance mb-2"></div>
-        <p class="ct-sec-ayuda mb-3" id="ma-ayuda"></p>
+        <p class="ct-sec-ayuda mb-2" id="ma-ayuda"></p>
+        <div id="ma-releer" class="ct-releer small mb-3"></div>
         <section class="mb-3" id="ma-esc-wrap">
           <h6 class="ct-sec-h">Escrituración <small class="text-muted font-weight-normal" id="ma-esc-estado"></small></h6>
           <ol class="ct-esc-pasos" id="ma-esc"></ol>
@@ -1123,6 +1126,7 @@
     });
     if (a.facturado) ayuda += ' Ya se facturaron ' + fmt.format(a.facturado) + ', que se descuentan de lo que espera Andinasoft.';
     $('#ma-ayuda').text(ayuda);
+    pintarReleer(a);
     pintarEscrituraAdj(a);
     var orden = n.titulares.filter(function (t) { return a.filas[t]; });
     Object.keys(a.filas).forEach(function (t) { if (orden.indexOf(t) < 0) orden.push(t); });
@@ -1154,6 +1158,56 @@
     $('#ma-extra-wrap').toggle(!!extra.length);
     $('#m-adjm').modal('show');
   }
+  // Lo recaudado se mira al corte. Cuando lo que explica la diferencia pasó después —un recibo que entró tarde,
+  // una devolución— se vuelve a leer ese negocio de Andinasoft a hoy, y se puede volver atrás.
+  var URL_RELEER = "{% url 'conciliacion-terceros-negocio-releer' conciliacion.pk %}";
+  var CERRADA = {% if conciliacion.estado == 'cerrada' %}true{% else %}false{% endif %};
+  function pintarReleer(a) {
+    var r = a.n.releido, esAdj = String(a.ref || '').toUpperCase().indexOf('ADJ') === 0;
+    var $c = $('#ma-releer').toggleClass('ct-releido', !!r);
+    if (!esAdj && !r) { $c.hide(); return; }
+    $c.show();
+    if (r) {
+      $c.html('<i class="fas fa-history mr-1" aria-hidden="true"></i>Recaudo rele\u00eddo de Andinasoft el <strong>' + esc(r.hasta) +
+        '</strong>, con lo que pas\u00f3 despu\u00e9s del corte: al corte ' + fmt.format(Number(r.al_corte)) + ', ahora <strong>' +
+        fmt.format(Number(a.n.total_negocio)) + '</strong>.' + (r.nota ? ' <em>' + esc(r.nota) + '</em>' : '') +
+        (r.quien ? ' <span class="text-muted">(' + esc(r.quien) + (r.cuando ? ' \u00b7 ' + esc(r.cuando) : '') + ')</span>' : '') +
+        (CERRADA ? '' : ' <button type="button" class="btn btn-sm btn-link p-0 align-baseline ma-releer" data-quitar="1">Volver al corte</button>' +
+                        ' · <button type="button" class="btn btn-sm btn-link p-0 align-baseline ma-releer">Volver a leer hoy</button>'));
+    } else {
+      $c.html('<span class="text-muted">Se est\u00e1 comparando lo recaudado al corte. Si lo que explica la diferencia pas\u00f3 despu\u00e9s ' +
+        '(un recibo que entr\u00f3 tarde, una devoluci\u00f3n), vuelve a leer este negocio.</span>' +
+        (CERRADA ? '' : ' <button type="button" class="btn btn-sm btn-outline-secondary py-0 ml-1 ma-releer">' +
+                        '<i class="fas fa-sync-alt mr-1" aria-hidden="true"></i>Actualizar recaudo desde Andinasoft</button>'));
+    }
+  }
+  $('#ma-releer').on('click', '.ma-releer', function () {
+    var quitar = !!$(this).data('quitar'), a = adjActual;
+    if (!a) return;
+    var nota = '';
+    if (!quitar) {
+      nota = prompt('\u00bfPor qu\u00e9 se vuelve a leer ' + a.ref + '? (queda en el registro)', (a.n.releido || {}).nota || '');
+      if (nota === null) return;
+    } else if (!confirm('\u00bfVolver a comparar contra lo recaudado al corte?')) { return; }
+    var $b = $(this).prop('disabled', true), txt = $b.text();
+    $b.text('Leyendo\u2026');
+    $.ajax({ url: URL_RELEER, method: 'POST', contentType: 'application/json', headers: { 'X-CSRFToken': CSRF },
+      data: JSON.stringify({ proyecto: a.proyecto, ref: a.ref, nota: nota, quitar: quitar }) })
+      .done(function (r) {
+        r.lineas.forEach(function (x) {
+          var l = BY_IDENT[x.identificacion];
+          if (l) { Object.assign(l, x); preparar(l); tabla.row('#l' + l.id).invalidate('data'); }
+          else { preparar(x); LINEAS.push(x); BY_ID[x.id] = x; BY_IDENT[x.identificacion] = x; tabla.row.add(x); }
+        });
+        adjSucio = true; tabla.draw(false); refrescarConteos(); avisarResumenViejo();
+        dibujarAdj();
+        var sig = BY_ADJ[claveAdj(a.proyecto, a.ref)];
+        if (sig) abrirAdj(sig); else $('#m-adjm').modal('hide');
+        if (r.mensaje) alert(r.mensaje);
+      })
+      .fail(function (x) { alert((x.responseJSON && x.responseJSON.detail) || 'No se pudo leer el negocio.'); })
+      .always(function () { $b.prop('disabled', false).text(txt); });
+  });
   // Pasos de escrituración del lote (módulo de promesas), con su fecha, siempre visibles en el modal del negocio.
   function pintarEscrituraAdj(a) {
     var n = a.n, e = n.escritura;

@@ -234,6 +234,40 @@ class SaldoManual(models.Model):
         return f'{self.identificacion} {self.cuenta} = {self.saldo} (a mano)'
 
 
+class RecaudoReleido(models.Model):
+    """
+    Lo recaudado de un negocio leído de Andinasoft después de la fecha de corte, porque en algunos casos lo que
+    pasó después es justo lo que explica la diferencia: un recibo que entró tarde, una devolución, un traslado.
+    Reemplaza lo que dice la foto al corte para ese negocio y nada más; lo del corte se guarda al lado para poder
+    compararlo y para poder volver atrás. No mueve nada en la contabilidad: solo cambia lo que Andinasoft espera.
+    """
+    conciliacion = models.ForeignKey(Conciliacion, on_delete=models.CASCADE, related_name='recaudos_releidos')
+    proyecto = models.CharField(max_length=120)
+    negocio_ref = models.CharField(max_length=60)
+    hasta = models.DateField()  # hasta qué fecha se leyó (el día en que se pidió)
+    total = models.DecimalField(max_digits=18, decimal_places=2)
+    capital = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    interes_cte = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    interes_mora = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    total_corte = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    nota = models.TextField(blank=True, default='')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+', db_constraint=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Recaudo releído después del corte'
+        verbose_name_plural = 'Recaudos releídos después del corte'
+        ordering = ['proyecto', 'negocio_ref']
+        constraints = [
+            models.UniqueConstraint(fields=['conciliacion', 'proyecto', 'negocio_ref'],
+                                    name='unique_recaudo_releido_negocio'),
+        ]
+
+    def __str__(self):
+        return f'{self.proyecto} {self.negocio_ref} = {self.total} (al {self.hasta})'
+
+
 class ConciliacionLinea(models.Model):
     """
     Un tercero: lo que le corresponde según Andinasoft (sus negocios) contra la suma de sus

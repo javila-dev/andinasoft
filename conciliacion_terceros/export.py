@@ -88,7 +88,9 @@ def construir_libro(conciliacion):
                  'Andinasoft', 'Contabilidad', 'Estado del tercero'], [14, 34, 13, 30, 22, 36, 8, 16, 16, 18])
     for l in lineas:
         for n in l.negocios:
-            _row(dt, [l.identificacion, l.nombre, 'Andinasoft', n['proyecto'], n['ref'], n['situacion_label'], 'Sí' if n['suma'] else 'No',
+            # Si el negocio se volvió a leer después del corte, se dice aquí: el valor no es el de la foto.
+            sit = n['situacion_label'] + (f" · releído al {n['releido']['hasta']}" if n.get('releido') else '')
+            _row(dt, [l.identificacion, l.nombre, 'Andinasoft', n['proyecto'], n['ref'], sit, 'Sí' if n['suma'] else 'No',
                       Decimal(n['valor']) if n['suma'] else Decimal(0), None, estados.get(l.estado, l.estado)], money_cols=(8, 9))
         for c in l.cuentas:
             _row(dt, [l.identificacion, l.nombre, 'Contabilidad', c['empresa_nombre'], c['cuenta'], c['cuenta_nombre'], 'Sí',

@@ -187,6 +187,38 @@ def snapshot_proyecto(proyecto, corte):
     return negocios
 
 
+def recaudo_negocio(proyecto, ref, hasta):
+    """Lo recaudado de un negocio hasta una fecha, con su reparto en capital e intereses. Es lo mismo que calcula
+    la foto al corte, pero para un solo negocio y hasta la fecha que se pida: así se puede releer uno después del
+    corte sin volver a leer el proyecto entero."""
+    ref = str(ref or '').strip()
+    total = (Recaudos_general.objects.using(proyecto).filter(idadjudicacion=ref, fecha__lte=hasta)
+             .aggregate(s=Sum('valor'))['s'])
+    comp = (Recaudos.objects.using(proyecto).filter(idadjudicacion=ref, fecha__lte=hasta)
+            .aggregate(cap=Sum('capital'), cte=Sum('interescte'), mora=Sum('interesmora')))
+    return {'total': _q(total), 'capital': _q(comp['cap']),
+            'interes_cte': _q(comp['cte']), 'interes_mora': _q(comp['mora'])}
+
+
+def _aplicar_releidos(conciliacion, negocios):
+    """Reemplaza lo recaudado de los negocios que alguien volvió a leer después del corte. Devuelve una lista
+    nueva: la de `_negocios` está cacheada y es de todos."""
+    releidos = {(r.proyecto, str(r.negocio_ref)): r for r in conciliacion.recaudos_releidos.all()}
+    if not releidos:
+        return negocios
+    out = []
+    for n in negocios:
+        r = releidos.get((n['proyecto'], str(n['ref'])))
+        if not r:
+            out.append(n)
+            continue
+        out.append(dict(n, total=r.total, capital=r.capital, interes_cte=r.interes_cte, interes_mora=r.interes_mora,
+                        releido={'hasta': r.hasta.strftime('%d/%m/%Y'), 'al_corte': str(r.total_corte), 'nota': r.nota,
+                                 'quien': r.created_by.get_username() if r.created_by else '',
+                                 'cuando': timezone.localtime(r.updated_at).strftime('%d/%m/%Y %H:%M') if r.updated_at else ''}))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Cruce por tercero
 # ---------------------------------------------------------------------------
@@ -468,8 +500,8 @@ def calcular(conciliacion, usar_cache=False):
             fac.de_otra_conciliacion = True
             facturas[alias_a.get(fac.identificacion, fac.identificacion)].append(fac)
 
-    # Lado Andinasoft: negocios de todos los proyectos.
-    negocios = _negocios(conciliacion, usar_cache)
+    # Lado Andinasoft: negocios de todos los proyectos, con los que alguien volvió a leer después del corte.
+    negocios = _aplicar_releidos(conciliacion, _negocios(conciliacion, usar_cache))
     por_tercero = defaultdict(list)
     pagador_de = defaultdict(list)
     partes = {}
@@ -502,7 +534,7 @@ def calcular(conciliacion, usar_cache=False):
                 'no_radicado': str(n['no_radicado']), 'pagadores': n['pagadores'], 'cesiones': n['cesiones'],
                 'escritura': escrituras.get((n['proyecto'], str(n['ref']))),
                 'novada_a': n.get('novada_a', ''), 'novada_proyecto': n.get('novada_a_proyecto', ''), 'novada_ref': n.get('novada_a_ref', ''),
-                'solo_por_novacion': bool(n.get('solo_por_novacion')),
+                'solo_por_novacion': bool(n.get('solo_por_novacion')), 'releido': n.get('releido'),
             })
         for fac in facturas.get(ident, []):
             # Lo facturado ahora más los intereses que ya se habían facturado antes de la conciliación.

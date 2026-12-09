@@ -1523,6 +1523,65 @@ def saldo_manual(request, pk):
 
 @login_required
 @require_http_methods(['POST'])
+def negocio_releer(request, pk):
+    """
+    Vuelve a leer de Andinasoft lo recaudado de un negocio, hasta hoy: {"proyecto", "ref", "nota"}. Sirve cuando lo
+    que explica la diferencia pasó después del corte —un recibo que entró tarde, una devolución, un traslado— y
+    la foto al corte ya no es lo que hay que comparar. Con {"quitar": true} vuelve a mandar la foto al corte.
+    """
+    _guard(request)
+    conc = get_object_or_404(Conciliacion, pk=pk)
+    if conc.estado == Conciliacion.ESTADO_CERRADA:
+        return JsonResponse({'detail': 'La conciliación está cerrada.'}, status=400)
+    try:
+        d = json.loads(request.body or '{}')
+    except ValueError:
+        return JsonResponse({'detail': 'JSON inválido.'}, status=400)
+    proyecto = (d.get('proyecto') or '').strip()
+    ref = str(d.get('ref') or '').strip()
+    if not (proyecto and ref):
+        return JsonResponse({'detail': 'Falta el negocio.'}, status=400)
+    # El negocio tiene que estar en la conciliación, y de ahí salen sus titulares y lo que decía la foto al corte.
+    titulares, al_corte = set(), None
+    for ident, negocios in conc.lineas.values_list('identificacion', 'negocios'):
+        for n in (negocios or []):
+            if n.get('proyecto') == proyecto and str(n.get('ref')) == ref and n.get('situacion') != 'factura':
+                titulares.add(ident)
+                if al_corte is None:
+                    # Si ya se había releído, lo del corte es lo que se guardó entonces, no lo que se ve ahora.
+                    al_corte = Decimal(str((n.get('releido') or {}).get('al_corte', n.get('total_negocio') or 0)))
+    if al_corte is None:
+        return JsonResponse({'detail': f'{proyecto} {ref} no está entre los negocios de esta conciliación.'}, status=400)
+
+    if d.get('quitar'):
+        borrados, _ = conc.recaudos_releidos.filter(proyecto=proyecto, negocio_ref=ref).delete()
+        if not borrados:
+            return JsonResponse({'detail': 'Ese negocio no se ha vuelto a leer.'}, status=400)
+        engine.ejecutar(conc, usar_cache=True)
+        return JsonResponse(dict(ok=True, mensaje=f'{ref}: vuelve a contar lo recaudado al corte.',
+                                 **_lineas_afectadas(conc, titulares)))
+
+    if not ref.upper().startswith('ADJ'):
+        return JsonResponse({'detail': 'Por ahora solo se vuelven a leer las adjudicaciones; una venta sin '
+                                       'adjudicar se revisa en Andinasoft.'}, status=400)
+    hoy = timezone.localdate()
+    try:
+        datos = engine.recaudo_negocio(proyecto, ref, hoy)
+    except Exception as exc:
+        return JsonResponse({'detail': f'No se pudo leer {proyecto} {ref} en Andinasoft ({exc}).'}, status=400)
+    conc.recaudos_releidos.update_or_create(
+        proyecto=proyecto, negocio_ref=ref,
+        defaults=dict(hasta=hoy, total_corte=al_corte, nota=(d.get('nota') or '').strip()[:2000],
+                      created_by=request.user, **datos))
+    engine.ejecutar(conc, usar_cache=True)
+    dif = datos['total'] - al_corte
+    mensaje = f'{ref}: al corte ${al_corte:,.0f}, hoy ${datos["total"]:,.0f}'
+    mensaje += f' ({"+" if dif > 0 else "−"}${abs(dif):,.0f}).' if dif else ' (no cambió).'
+    return JsonResponse(dict(ok=True, mensaje=mensaje, **_lineas_afectadas(conc, titulares)))
+
+
+@login_required
+@require_http_methods(['POST'])
 def ajuste_crear(request, pk):
     """
     Registra uno o varios traslados de saldo contable y, en empresas con Alegra, envía cada uno como journal:
