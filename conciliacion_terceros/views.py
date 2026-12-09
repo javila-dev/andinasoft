@@ -1551,6 +1551,14 @@ def negocio_releer(request, pk):
                     # Si ya se había releído, lo del corte es lo que se guardó entonces, no lo que se ve ahora.
                     al_corte = Decimal(str((n.get('releido') or {}).get('al_corte', n.get('total_negocio') or 0)))
     if al_corte is None:
+        # También puede estar entre los que no generan línea: esperan saldo y no tienen ni un recaudo al corte.
+        # Son justo los que hay que poder releer, porque el pago suele ser lo que entró después.
+        for n in (conc.resumen or {}).get('sin_movimiento') or []:
+            if n.get('proyecto') == proyecto and str(n.get('ref')) == ref:
+                titulares = {t['identificacion'] for t in (n.get('titulares') or [])}
+                al_corte = Decimal(0)
+                break
+    if al_corte is None:
         return JsonResponse({'detail': f'{proyecto} {ref} no está entre los negocios de esta conciliación.'}, status=400)
 
     if d.get('quitar'):
