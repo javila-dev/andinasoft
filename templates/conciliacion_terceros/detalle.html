@@ -169,6 +169,13 @@
   .ct-tit-lista div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ct-releer { background: #f1f5f3; border-radius: 6px; padding: 8px 12px; }
   .ct-releer.ct-releido { background: #e8f0fb; }
+  .ct-etapas { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #d5dbd9; margin-bottom: 6px; }
+  .ct-etapa { border: 1px solid transparent; background: none; color: #495057; font-size: 13px; padding: 6px 14px;
+    border-radius: 7px 7px 0 0; cursor: pointer; }
+  .ct-etapa:hover { background: #f1f5f4; }
+  .ct-etapa.active { color: #1e6b3a; font-weight: 600; background: #fff; border-color: #d5dbd9 #d5dbd9 #fff;
+    box-shadow: inset 0 3px 0 #2f7d4f; margin-bottom: -1px; }
+  .ct-etapa .n { font-variant-numeric: tabular-nums; }
   .ct-adjm table { font-size: 12px; }
   .ct-adjm td, .ct-adjm th { vertical-align: middle; padding: 5px 8px; }
   .ct-adjm tfoot td { font-weight: 700; border-top: 2px solid #d5dbd9; }
@@ -349,6 +356,18 @@
       <button type="button" class="btn btn-outline-secondary" data-vista="adj"><i class="fas fa-home mr-1"></i>Por negocio (ADJ)</button>
     </div>
     <small class="text-muted" id="vista-ayuda"></small>
+  </div>
+
+  <div class="v-adj mb-2" style="display:none">
+    <div class="ct-etapas" id="etapas-adj" role="group" aria-label="Etapa del negocio">
+      <button type="button" class="ct-etapa active" data-etapa="" aria-pressed="true">Todos <strong class="n">0</strong></button>
+      <button type="button" class="ct-etapa" data-etapa="sin_escritura" aria-pressed="false">Sin escritura <strong class="n">0</strong></button>
+      <button type="button" class="ct-etapa" data-etapa="sin_factura" aria-pressed="false">Escriturados sin factura <strong class="n">0</strong></button>
+      <button type="button" class="ct-etapa" data-etapa="facturado" aria-pressed="false">Facturados <strong class="n">0</strong></button>
+    </div>
+    <small class="text-muted">La etapa es en qué va el negocio; los recuadros de abajo, si ya quedó conciliado. Son cosas
+      distintas: uno facturado puede seguir sin conciliar. «Escriturados sin factura» es la misma lista de
+      <a href="{% url 'conciliacion-terceros-por-facturar' %}">Facturación</a>.</small>
   </div>
 
   <div class="row mb-2 v-adj" id="estados-adj" style="display:none">
@@ -985,7 +1004,7 @@
   // Se arma con los mismos datos de los terceros: lo que espera Andinasoft por negocio y el saldo contable de sus titulares.
   // Si un titular tiene varios negocios, su saldo contable se reparte en proporción a lo que espera cada negocio.
   var RESULTADOS = { {% for val, label in resultados_adj %}'{{ val }}': '{{ label }}',{% endfor %} };
-  var vista = 'terceros', ADJS = [], BY_ADJ = {}, adjSucio = true, tablaAdj = null, filtroResultado = '', volverAdj = null, adjActual = null;
+  var vista = 'terceros', ADJS = [], BY_ADJ = {}, adjSucio = true, tablaAdj = null, filtroResultado = '', filtroEtapa = '', volverAdj = null, adjActual = null;
   function claveAdj(p, r) { return p + '|' + r; }
   // Un negocio desistido por novación no es una fila propia: lo que le quedó se suma a su negocio destino
   // (es plata del cliente que sigue en ese negocio). Solo si el destino no está en la conciliación queda aparte.
@@ -1047,6 +1066,7 @@
       // Con diferencia, pero todos sus titulares quedaron resueltos y al menos uno con justificación.
       if (a.resultado !== 'cuadra' && fs.every(function (f) { return f.l.estado === 'cuadrado' || f.l.estado === 'justificado'; })
           && fs.some(function (f) { return f.l.estado === 'justificado'; })) a.resultado = 'justificado';
+      a.etapa = etapaAdj(a);
       a.revisados = fs.filter(function (f) { return f.l.estado === 'cuadrado' || f.l.revision !== 'pendiente'; }).length;
       a.n_titulares = fs.length;
       a._texto = [a.proyecto, a.ref, a.n.estado, a.n.origen, a.n.situacion_label,
@@ -1055,7 +1075,14 @@
     });
     adjSucio = false;
   }
-  function pasaAdj(a, ignorarResultado) {
+  // En qué va el negocio, con la misma regla que usa Facturación para saber qué toca facturar.
+  function etapaAdj(a) {
+    if (a.facturado) return 'facturado';
+    var e = a.n.escritura || {};
+    return (a.n.situacion === 'escriturada' || e.completa) ? 'sin_factura' : 'sin_escritura';
+  }
+  function pasaAdj(a, ignorarResultado, ignorarEtapa) {
+    if (!ignorarEtapa && filtroEtapa && a.etapa !== filtroEtapa) return false;
     if (!ignorarResultado && filtroResultado && a.resultado !== filtroResultado) return false;
     if (!ignorarResultado && !filtroResultado && filtros.ocultar && (a.resultado === 'cuadra' || a.resultado === 'justificado')) return false;
     if (filtros.proyecto && a.proyecto !== filtros.proyecto) return false;
@@ -1113,6 +1140,9 @@
     var c = {}; Object.keys(RESULTADOS).forEach(function (k) { c[k] = 0; });
     ADJS.forEach(function (a) { if (pasaAdj(a, true)) c[a.resultado]++; });
     Object.keys(c).forEach(function (k) { $('#cnt-adj-' + k).text(fmt.format(c[k])); });
+    var e = { '': 0, sin_escritura: 0, sin_factura: 0, facturado: 0 };
+    ADJS.forEach(function (a) { if (pasaAdj(a, true, true)) { e[''] += 1; e[a.etapa] += 1; } });
+    $('#etapas-adj .ct-etapa').each(function () { $(this).find('.n').text(fmt.format(e[$(this).data('etapa')] || 0)); });
   }
   // ---- Vista por proyecto ----
   // El avance de un proyecto son sus negocios conciliados sobre el total. Se arma con los mismos ADJS, para que
@@ -1172,6 +1202,12 @@
   $('.ct-vista').on('click', '.btn', function () { cambiarVista($(this).data('vista')); });
   $('#vista-ayuda').on('click', '#ver-sin-negocio', function (e) {
     e.preventDefault(); cambiarVista('terceros'); $('#f-proyecto').val('__ninguno').trigger('change');
+  });
+  $('#etapas-adj').on('click', '.ct-etapa', function () {
+    filtroEtapa = String($(this).data('etapa') || '');
+    $('#etapas-adj .ct-etapa').removeClass('active').attr('aria-pressed', 'false');
+    $(this).addClass('active').attr('aria-pressed', 'true');
+    dibujarAdj();
   });
   $('#estados-adj').on('click', '.ct-estado', function () {
     var v = $(this).data('resultado');
