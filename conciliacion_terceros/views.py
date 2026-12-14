@@ -84,9 +84,21 @@ def index(request):
             tolerancia = max(0, int(request.POST.get('tolerancia') or 1000))
         except ValueError:
             tolerancia = 1000
-        anterior = Conciliacion.objects.order_by('-created_at').first()
+        emp = empresas.objects.filter(pk=str(request.POST.get('empresa') or '').strip()).first()
+        if not emp:
+            messages.error(request, 'Elige la empresa de la conciliación: el archivo de saldos sale por empresa.')
+            return redirect('conciliacion-terceros')
+        abierta = Conciliacion.objects.filter(empresa=emp, anio=fecha.year,
+                                              estado=Conciliacion.ESTADO_BORRADOR).first()
+        if abierta:
+            messages.info(request, f'{emp.nombre} ya tiene una conciliación de {fecha.year} en revisión: '
+                                   f'carga el archivo nuevo aquí en vez de crear otra.')
+            return redirect('conciliacion-terceros-detalle', pk=abierta.pk)
+        # Los proyectos se heredan de la conciliación anterior DE ESA EMPRESA. Heredarlos de la última creada,
+        # fuera de quién fuera, dejaba conciliaciones nuevas sin los proyectos de su propia empresa.
+        anterior = Conciliacion.objects.filter(empresa=emp).order_by('-fecha_corte', '-id').first()
         conc = Conciliacion.objects.create(
-            fecha_corte=fecha, tolerancia=tolerancia, created_by=request.user,
+            empresa=emp, anio=fecha.year, fecha_corte=fecha, tolerancia=tolerancia, created_by=request.user,
             proyectos_excluidos=list(anterior.proyectos_excluidos or []) if anterior else [],
         )
         return redirect('conciliacion-terceros-detalle', pk=conc.pk)
@@ -95,6 +107,7 @@ def index(request):
     _avance(concs)
     return render(request, 'conciliacion_terceros/index.html', {
         'conciliaciones': concs,
+        'empresas': empresas.objects.order_by('nombre'),
         # Las que están en revisión son el trabajo de hoy; las cerradas, el histórico.
         'abiertas': [c for c in concs if c.estado == Conciliacion.ESTADO_BORRADOR],
         'cerradas': [c for c in concs if c.estado != Conciliacion.ESTADO_BORRADOR],

@@ -34,11 +34,19 @@
   <div class="ct-new p-3 my-3">
     <h6 class="mb-2">Nueva conciliación</h6>
     <p class="small text-muted mb-3">
-      Crea el corte y luego carga el archivo de saldos por tercero de cada empresa (Alegra o SIIGO).
-      Todos los archivos deben tener la misma fecha de corte.
+      Una por empresa y año: el archivo de saldos sale por empresa, así que la conciliación también es de una.
+      Crea el corte y luego carga su archivo (Alegra o SIIGO). Si esa empresa ya tiene una de ese año en revisión,
+      se abre esa en vez de crear otra.
     </p>
     <form method="post" class="form-row align-items-end">
       {% csrf_token %}
+      <div class="col-md-4 mb-2">
+        <label class="small mb-1" for="n-empresa">Empresa</label>
+        <select name="empresa" id="n-empresa" class="form-control form-control-sm" required>
+          <option value="">Elige la empresa…</option>
+          {% for e in empresas %}<option value="{{ e.pk }}">{{ e.nombre }}</option>{% endfor %}
+        </select>
+      </div>
       <div class="col-md-3 mb-2">
         <label class="small mb-1" for="n-fecha_corte">Fecha de corte</label>
         <input type="date" name="fecha_corte" id="n-fecha_corte" class="form-control form-control-sm" required>
@@ -60,7 +68,8 @@
     <div class="d-flex flex-wrap align-items-start">
       <div class="mr-auto" style="min-width:260px">
         <div class="emp">
-          {% for f in c.fuentes.all %}{{ f.empresa.nombre|truncatechars:34 }}{% if not forloop.last %} · {% endif %}{% empty %}<span class="text-muted">Sin archivos</span>{% endfor %}
+          {% if c.empresa_id %}{{ c.empresa.nombre|truncatechars:34 }} <span class="text-muted">· {{ c.anio|default:c.fecha_corte|date:"Y" }}</span>
+          {% else %}{% for f in c.fuentes.all %}{{ f.empresa.nombre|truncatechars:34 }}{% if not forloop.last %} · {% endif %}{% empty %}<span class="text-muted">Sin archivos</span>{% endfor %}{% endif %}
         </div>
         <div class="small text-muted mt-1">
           Corte {{ c.fecha_corte|date:"d/m/Y" }}
@@ -101,14 +110,15 @@
     <div class="table-responsive">
       <table class="table table-sm table-hover mb-0 ct-table">
         <thead class="thead-light">
-          <tr><th>Corte</th><th>Empresas cargadas</th><th>Estado</th><th class="num">Conciliado</th><th>Creada</th><th></th></tr>
+          <tr><th>Corte</th><th>Empresa</th><th>Estado</th><th class="num">Conciliado</th><th>Creada</th><th></th></tr>
         </thead>
         <tbody>
           {% for c in conciliaciones %}
           <tr>
             <td>{{ c.fecha_corte|date:"d/m/Y" }}</td>
             <td class="small">
-              {% for f in c.fuentes.all %}<span class="badge badge-light border mr-1">{{ f.empresa.nombre|truncatechars:28 }}</span>{% empty %}<span class="text-muted">Sin archivos</span>{% endfor %}
+              {% if c.empresa_id %}<strong>{{ c.empresa.nombre|truncatechars:28 }}</strong>
+              {% else %}{% for f in c.fuentes.all %}<span class="badge badge-light border mr-1">{{ f.empresa.nombre|truncatechars:28 }}</span>{% empty %}<span class="text-muted">Sin archivos</span>{% endfor %}{% endif %}
             </td>
             <td>
               {% if c.estado == 'cerrada' %}<span class="badge badge-dark">Cerrada</span>

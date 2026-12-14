@@ -49,6 +49,12 @@ class Conciliacion(models.Model):
         (ESTADO_CERRADA, 'Cerrada'),
     )
 
+    # De quién es y de qué año: el archivo de saldos sale por empresa, así que la conciliación también es de una,
+    # y el año le pone un final natural (la contabilidad cierra años). Las viejas, de antes de esto, no tienen.
+    empresa = models.ForeignKey(empresas, null=True, blank=True, on_delete=models.PROTECT, related_name='+',
+                                db_constraint=False)
+    anio = models.PositiveIntegerField(null=True, blank=True)
+    # Hasta dónde se compara. Hoy lo elige quien la crea; más adelante lo pondrá el archivo vigente.
     fecha_corte = models.DateField()
     tolerancia = models.DecimalField(max_digits=14, decimal_places=2, default=1000)
     # Proyectos de Andinasoft que no entran al cruce (p. ej. inactivos o aún no conciliables).
@@ -66,7 +72,15 @@ class Conciliacion(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f'Conciliación corte {self.fecha_corte}'
+        quien = self.empresa.nombre if self.empresa_id else 'todas las empresas'
+        return f'Conciliación {quien} {self.anio or self.fecha_corte.year} (corte {self.fecha_corte})'
+
+    @property
+    def titulo(self):
+        """Cómo se nombra en pantalla: la empresa y el año, que es lo que la distingue de las demás."""
+        if not self.empresa_id:
+            return f'Conciliación al {self.fecha_corte:%d/%m/%Y}'
+        return f'{self.empresa.nombre} · {self.anio or self.fecha_corte.year}'
 
 
 class FuenteConciliacion(models.Model):
