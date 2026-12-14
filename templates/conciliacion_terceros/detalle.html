@@ -189,7 +189,7 @@
   <a href="{% url 'conciliacion-terceros' %}" class="small"><i class="fas fa-arrow-left mr-1"></i>Conciliaciones</a>
   <div class="d-flex flex-wrap align-items-center justify-content-between mt-1 mb-2">
     <div>
-      <h4 class="mb-0">{% if conciliacion.empresa_id %}{{ conciliacion.empresa.nombre }} · {{ conciliacion.anio|default:conciliacion.fecha_corte|date:"Y" }}{% else %}Conciliación de terceros{% endif %} · corte {{ conciliacion.fecha_corte|date:"d/m/Y" }}
+      <h4 class="mb-0">{% if conciliacion.empresa_id %}{{ conciliacion.empresa.nombre }} · {% if conciliacion.anio %}{{ conciliacion.anio|stringformat:"d" }}{% else %}{{ conciliacion.fecha_corte|date:"Y" }}{% endif %}{% else %}Conciliación de terceros{% endif %} · corte {{ conciliacion.fecha_corte|date:"d/m/Y" }}
         {% if conciliacion.estado == 'cerrada' %}<span class="badge badge-dark align-middle">Cerrada</span>{% else %}<span class="badge badge-info align-middle">En revisión</span>{% endif %}
       </h4>
       <small class="text-muted">{{ fuentes|length }} empresa(s) · tolerancia ${{ conciliacion.tolerancia|floatformat:0|intcomma }} · calculada {{ resumen.calculado_en|slice:":16"|cut:"T"|default:"—" }}</small>
@@ -1155,7 +1155,9 @@
   function dibujarProy() {
     if (adjSucio) construirAdjs();
     var por = {}, filas = [];
-    ADJS.forEach(function (a) {
+    // Respeta el proyecto y el buscador —que se ven en esta vista— y no el resultado ni la etapa, que son
+    // justamente lo que esta tabla resume.
+    ADJS.filter(function (a) { return pasaAdj(a, true, true); }).forEach(function (a) {
       var p = por[a.proyecto];
       if (!p) { p = por[a.proyecto] = { proyecto: a.proyecto, n: 0, ok: 0, andina: 0, contable: 0, dif: 0 }; filas.push(p); }
       p.n++; if (conciliadoAdj(a)) p.ok++;

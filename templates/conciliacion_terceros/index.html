@@ -68,7 +68,7 @@
     <div class="d-flex flex-wrap align-items-start">
       <div class="mr-auto" style="min-width:260px">
         <div class="emp">
-          {% if c.empresa_id %}{{ c.empresa.nombre|truncatechars:34 }} <span class="text-muted">· {{ c.anio|default:c.fecha_corte|date:"Y" }}</span>
+          {% if c.empresa_id %}{{ c.empresa.nombre|truncatechars:34 }} <span class="text-muted">· {% if c.anio %}{{ c.anio|stringformat:"d" }}{% else %}{{ c.fecha_corte|date:"Y" }}{% endif %}</span>
           {% else %}{% for f in c.fuentes.all %}{{ f.empresa.nombre|truncatechars:34 }}{% if not forloop.last %} · {% endif %}{% empty %}<span class="text-muted">Sin archivos</span>{% endfor %}{% endif %}
         </div>
         <div class="small text-muted mt-1">

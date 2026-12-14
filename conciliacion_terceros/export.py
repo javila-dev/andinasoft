@@ -57,7 +57,8 @@ def construir_libro_cierre(cierre):
     quien = conc.empresa.nombre if conc.empresa_id else 'todas las empresas'
     ws['A1'] = f'Cierre al {cierre.fecha_corte:%d/%m/%Y} · {quien}'
     ws['A1'].font = Font(name='Calibri', bold=True, size=14)
-    ws['A2'] = (f'Guardado el {cierre.created_at:%d/%m/%Y %H:%M}'
+    guardado = timezone.localtime(cierre.created_at)
+    ws['A2'] = (f'Guardado el {guardado:%d/%m/%Y %H:%M}'
                 + (f' por {cierre.created_by.get_username()}' if cierre.created_by_id else '')
                 + f' · {cierre.get_motivo_display()}')
     ws.append([])
@@ -78,6 +79,9 @@ def construir_libro_cierre(cierre):
     for a in cierre.archivos or []:
         _row(ws, [a.get('archivo', ''), a.get('empresa_nombre', ''), a.get('corte', ''),
                   a.get('generado_en', ''), ', '.join(a.get('cuentas') or [])])
+    # `_header` los deja puestos en cada llamada; en una hoja de varios bloques estorban.
+    ws.freeze_panes = None
+    ws.auto_filter.ref = None
 
     dt = wb.create_sheet('Terceros')
     _header(dt, ['Identificación', 'Nombre', 'Andinasoft', 'Contabilidad', 'Diferencia', 'Capital', 'Intereses',

@@ -84,7 +84,10 @@ def movimientos_en_corte(fuente):
         if not f.vigente or f.fecha > corte:
             continue
         out.append({
-            'tipo': 'factura', 'id': f.pk, 'referencia': f'FC-{f.pk}', 'fecha': f.fecha, 'registrado_en': f.created_at,
+            # Lo que cuenta es cuándo quedó el cruce en la contabilidad; una informativa no tiene asiento
+            # propio, así que ahí vale cuándo se registró la factura aquí.
+            'tipo': 'factura', 'id': f.pk, 'referencia': f'FC-{f.pk}', 'fecha': f.fecha,
+            'registrado_en': f.cruce_registrado_en or f.created_at,
             'descripcion': f'Cruce de anticipo · factura {f.numero or "(sin número)"} · {f.identificacion} · {f.proyecto} {f.negocio_ref}',
             'valor': f.total, 'estado': f.get_cruce_estado_display() + (f' · {f.alegra_journal_id}' if f.alegra_journal_id else ''),
             'efectos': [(f.identificacion, f.cruce_cuenta, -f.total)],
