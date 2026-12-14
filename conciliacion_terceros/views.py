@@ -179,7 +179,8 @@ def fuente_agregar(request, pk):
     fuente, _ = FuenteConciliacion.objects.update_or_create(
         conciliacion=conc, empresa=emp,
         defaults={'formato': formato, 'archivo': path, 'archivo_nombre': f.name,
-                  'fecha_corte_archivo': balance.fecha_hasta, 'created_by': request.user,
+                  'fecha_corte_archivo': balance.fecha_hasta, 'generado_en': balance.generado_en,
+                  'created_by': request.user,
                   'confirmada': False, 'cuentas_usadas': [], 'cargado_en': timezone.now(),
                   'anterior': anterior, 'incluidos': {}},
     )
@@ -263,9 +264,10 @@ def fuente_cuentas(request, pk, fuente_id):
             m['marcado'] = m['sugerido']
     return render(request, 'conciliacion_terceros/cuentas.html', {
         'conciliacion': conc, 'fuente': fuente, 'filas': filas, 'movimientos': movimientos,
-        # Los verificados contra el archivo anterior ya traen la decisión; solo los dudosos piden atención.
-        'claros': [m for m in movimientos if m.get('verificacion') in ('si', 'no')],
-        'dudosos': [m for m in movimientos if m.get('verificacion') not in ('si', 'no')],
+        # Lo que se decidió solo (por las fechas o por los saldos) se muestra resuelto; solo lo demás pide atención.
+        'claros': [m for m in movimientos if m.get('seguro')],
+        'dudosos': [m for m in movimientos if not m.get('seguro')],
+        'generado_en': fuente.generado_en,
         'numeracion_journal_id': config.numeracion_journal_id if config else '',
         'saldos_json': {f['codigo']: str(f['saldo']) for f in filas},
     })
@@ -1466,11 +1468,13 @@ def _movimientos_de_la_cuenta(conc, ident, empresa_id, cuenta):
 
 
 def _saldos_manuales_json(conc):
-    """Los saldos puestos a mano de la conciliación, con el aviso de si el archivo se recargó después."""
-    cargados = {f.empresa_id: f.cargado_en for f in conc.fuentes.filter(confirmada=True)}
+    """Los saldos puestos a mano de la conciliación, diciendo cuáles caducaron porque llegó un archivo más nuevo."""
+    fuentes = {f.empresa_id: f for f in conc.fuentes.filter(confirmada=True)}
     out = []
     for s in conc.saldos_manuales.select_related('empresa', 'created_by'):
-        cargado = cargados.get(s.empresa_id)
+        fuente = fuentes.get(s.empresa_id)
+        cargado = fuente.cargado_en if fuente else None
+        vencido, motivo = incluidos_srv.caduco(s, fuente)
         out.append({
             'id': s.pk, 'empresa': s.empresa_id, 'empresa_nombre': s.empresa.nombre,
             'cuenta': s.cuenta, 'cuenta_nombre': s.cuenta_nombre,
@@ -1481,6 +1485,7 @@ def _saldos_manuales_json(conc):
             'en': timezone.localtime(s.updated_at).strftime('%d/%m/%Y %H:%M') if s.updated_at else '',
             # El archivo de la empresa se cargó después de poner este saldo: puede que ya lo traiga.
             'archivo_nuevo': bool(cargado and s.archivo_cargado_en and cargado > s.archivo_cargado_en),
+            'caducado': vencido, 'motivo': motivo,
         })
     return out
 

@@ -57,20 +57,24 @@
       </div>
     </div>
     {% if movimientos %}
-    {# Primero los dudosos (hay que decidirlos); los verificados contra el archivo anterior quedan desplegables. #}
+    {# Primero lo que hay que mirar; lo que se decidió solo —por las fechas o por los saldos— queda desplegable. #}
     <div class="card mt-3 {% if dudosos %}border-warning{% endif %}">
       <div class="card-header py-2 small">
         <strong>Movimientos de la conciliación que este archivo puede traer</strong>
         <span class="text-muted">· con fecha dentro del corte ({{ conciliacion.fecha_corte|date:"d/m/Y" }}) en {{ fuente.empresa.nombre }}.
-          Los que el archivo ya trae se marcan para no sumarlos dos veces.</span>
+          {% if generado_en %}La contabilidad generó este archivo el <strong>{{ generado_en|date:"d/m/Y" }}</strong>, así que trae lo que
+          ya estaba registrado ese día y no lo de después: eso ya viene marcado.{% else %}Los que el archivo ya trae se marcan
+          para no sumarlos dos veces.{% endif %}</span>
       </div>
       {% if dudosos %}
-      <div class="card-body py-2 small"><strong>Revisa {{ dudosos|length }} movimiento(s):</strong> la comparación con el archivo anterior no es concluyente.</div>
+      <div class="card-body py-2 small"><strong>Revisa {{ dudosos|length }} movimiento(s):</strong>
+        {% if generado_en %}no se pudieron decidir solos (las señales no coinciden o falta el dato){% else %}sin la fecha en que se generó el
+        archivo hay que decidirlos a mano{% endif %}.</div>
       {% include "conciliacion_terceros/_movimientos_incluidos.html" with filas=dudosos %}
       {% endif %}
       {% if claros %}
       <details class="card-body py-2 small border-top" {% if not dudosos %}open{% endif %}>
-        <summary>{{ claros|length }} movimiento(s) verificado(s) automáticamente contra el archivo anterior · ver o cambiar</summary>
+        <summary>{{ claros|length }} movimiento(s) resuelto(s) solo{% if generado_en %}, por las fechas y por los saldos{% endif %} · ver o cambiar</summary>
         {% include "conciliacion_terceros/_movimientos_incluidos.html" with filas=claros %}
       </details>
       {% endif %}

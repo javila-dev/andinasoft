@@ -699,6 +699,7 @@ def cruzar(f, config):
             resp, ya = _journal_idempotente(f, referencia, construir)
             f.alegra_journal_id = str(resp.get('id') or '')
             f.cruce_estado = FacturaConciliacion.CRUCE_REGISTRADO
+            f.cruce_registrado_en = timezone.now()
             f.respuesta = dict(f.respuesta or {}, cruce=resp, **({'cruce_reconciliado': True} if ya else {}))
             f.error_cruce = ''
         except Exception as exc:

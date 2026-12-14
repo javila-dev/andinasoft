@@ -440,17 +440,23 @@ def calcular(conciliacion, usar_cache=False):
     # consultó en la contabilidad los vio ahí— para no sumarlos dos veces. Sin archivo confirmado de la empresa
     # no hay lado contable al que aplicarlos.
     inc_manual = {}
+    fuente_de = {f.empresa_id: f for f in fuentes if f.confirmada}
     for sm in conciliacion.saldos_manuales.select_related('created_by'):
         if sm.empresa_id not in confirmadas:
             continue
         e = entrada(sm.identificacion, sm.empresa_id, sm.cuenta, sm.cuenta_nombre)
         ids_manual = (incl.ids_de(sm.incluidos, 'ajustes'), incl.ids_de(sm.incluidos, 'facturas'))
+        # Con un archivo más nuevo encima, el saldo a mano caduca: se sigue viendo, pero ya no manda.
+        vencido, motivo = incl.caduco(sm, fuente_de.get(sm.empresa_id))
         e['manual'] = {
             'saldo': str(sm.saldo), 'archivo': str(e['saldo_archivo']), 'nota': sm.nota,
             'por': sm.created_by.get_username() if sm.created_by else '',
             'en': timezone.localtime(sm.updated_at).strftime('%d/%m/%Y %H:%M') if sm.updated_at else '',
             'con_movimientos': bool(ids_manual[0] or ids_manual[1]),
+            'caducado': vencido, 'motivo': motivo,
         }
+        if vencido:
+            continue
         e['saldo_archivo'] = sm.saldo
         inc_manual[(clave_ident(sm.identificacion, sm.empresa_id), sm.empresa_id, sm.cuenta)] = ids_manual
         nombres_contables.setdefault(clave_ident(sm.identificacion, sm.empresa_id), sm.nombre)

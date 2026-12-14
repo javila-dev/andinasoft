@@ -47,6 +47,9 @@ class BalanceTercero:
     fecha_desde: datetime.date
     fecha_hasta: datetime.date
     cuentas: 'OrderedDict[str, CuentaBalance]'
+    # Cuándo lo sacó la contabilidad. Dice qué alcanzó a ver: un asiento registrado después no está en él,
+    # aunque su fecha caiga dentro del corte. SIIGO no la trae.
+    generado_en: datetime.date = None
 
 
 def norm_ident(value):
@@ -75,7 +78,7 @@ def parse_balance(path):
     rows = list(ws.iter_rows(values_only=True))
     wb.close()
 
-    empresa_nombre, nit, desde, hasta, header_idx = '', '', None, None, None
+    empresa_nombre, nit, desde, hasta, header_idx, generado = '', '', None, None, None, None
     for i, row in enumerate(rows[:30]):
         first = str(row[0] or '').strip() if row else ''
         if first.upper().startswith('NIT'):
@@ -83,6 +86,9 @@ def parse_balance(path):
         m = re.search(r'Desde\s+(\d{2}/\d{2}/\d{4})\s+Hasta\s+(\d{2}/\d{2}/\d{4})', first)
         if m:
             desde, hasta = _parse_fecha(m.group(1)), _parse_fecha(m.group(2))
+        g = re.search(r'generaci.n\s+(\d{2}/\d{2}/\d{4})', first, re.IGNORECASE)
+        if g:
+            generado = _parse_fecha(g.group(1))
         if first == 'Nivel':
             header_idx = i
             break
@@ -140,7 +146,7 @@ def parse_balance(path):
                 f'La cuenta {cta.codigo} no cuadra: suma de terceros {cta.suma:,.2f} vs total {cta.total:,.2f}. '
                 f'¿El archivo está completo?'
             )
-    return BalanceTercero(empresa_nombre, nit, desde, hasta, cuentas)
+    return BalanceTercero(empresa_nombre, nit, desde, hasta, cuentas, generado_en=generado)
 
 
 MESES = {'ENE': 1, 'FEB': 2, 'MAR': 3, 'ABR': 4, 'MAY': 5, 'JUN': 6, 'JUL': 7, 'AGO': 8, 'SEP': 9, 'OCT': 10, 'NOV': 11, 'DIC': 12}

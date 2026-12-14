@@ -89,6 +89,9 @@ class FuenteConciliacion(models.Model):
     confirmada = models.BooleanField(default=False)
     # Cuándo se cargó el archivo vigente (created_at no cambia al recargar) y cuál había antes, para comparar saldos.
     cargado_en = models.DateTimeField(null=True, blank=True)
+    # Cuándo lo generó la contabilidad (Alegra lo escribe en la cabecera). Con esto se sabe qué movimientos
+    # alcanzó a ver el archivo, sin tener que preguntarlo.
+    generado_en = models.DateField(null=True, blank=True)
     anterior = models.JSONField(default=dict, blank=True)  # {archivo, formato, archivo_nombre, cargado_en}
     # Movimientos de la conciliación que este archivo ya trae (fecha dentro del corte, registrados antes de exportarlo):
     # el engine no los vuelve a sumar en esta empresa. {'ajustes': [ids], 'facturas': [ids]}
@@ -527,6 +530,8 @@ class FacturaConciliacion(models.Model):
     estado = models.CharField(max_length=20, choices=ESTADO_CHOICES, default=ESTADO_REGISTRADA)
     alegra_invoice_id = models.CharField(max_length=40, blank=True, default='')
     alegra_journal_id = models.CharField(max_length=40, blank=True, default='')
+    # Cuándo quedó registrado el cruce en la contabilidad: un archivo generado antes no puede traerlo.
+    cruce_registrado_en = models.DateTimeField(null=True, blank=True)
     # Costo del inmueble: uno por negocio (va en la primera factura del grupo), a nombre de la empresa.
     costo = models.DecimalField(max_digits=18, decimal_places=2, default=0)
     costo_estado = models.CharField(max_length=20, choices=CRUCE_CHOICES, default=CRUCE_NO_APLICA)

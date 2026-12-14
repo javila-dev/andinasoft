@@ -1473,8 +1473,10 @@
     $('#m-head-c').html('<tr><th>Empresa</th><th>Cuenta</th>' + (conAj ? '<th class="num">Archivo</th><th class="num">Traslados</th>' : '') + '<th class="num">Saldo</th></tr>');
     $('#m-lado-c').html(l.cuentas.length ? l.cuentas.map(function (c) {
       var m = c.manual;
-      var marca = m ? ' <span class="ct-tag ct-tag-m" tabindex="0" title="' + esc('Puesto a mano por ' + (m.por || '?') + ' el ' + (m.en || '') +
-        '. El archivo dice ' + fmt.format(Number(m.archivo)) + '. ' + (m.con_movimientos ? 'Ya incluye lo registrado aquí. ' : '') + (m.nota || '')) + '">a mano</span>' : '';
+      var marca = m ? ' <span class="ct-tag ' + (m.caducado ? 'ct-badge-ic' : 'ct-tag-m') + '" tabindex="0" title="' +
+        esc('Puesto a mano por ' + (m.por || '?') + ' el ' + (m.en || '') + '. El archivo dice ' + fmt.format(Number(m.archivo)) + '. ' +
+            (m.caducado ? m.motivo + ' ' : '') + (m.con_movimientos ? 'Ya incluye lo registrado aquí. ' : '') + (m.nota || '')) +
+        '">' + (m.caducado ? 'a mano, caducado' : 'a mano') + '</span>' : '';
       var lapiz = CERRADA ? '' : ' <button type="button" class="btn btn-link p-0 ct-saldo-editar" data-cuenta="' + esc(c.cuenta) +
         '" data-empresa="' + esc(c.empresa) + '" title="' + (m ? 'Cambiar este saldo puesto a mano' : 'Poner este saldo a mano') +
         '" aria-label="Poner a mano el saldo de la cuenta ' + esc(c.cuenta) + '"><i class="fas fa-pen" aria-hidden="true"></i></button>';
@@ -2332,11 +2334,13 @@
     $('#saldos-mano-n').text(SALDOS_MANO.length);
     var nuevos = SALDOS_MANO.filter(function (s) { return s.archivo_nuevo; }).length;
     $('#saldos-mano-filas').html(SALDOS_MANO.map(function (s) {
-      return '<tr' + (s.archivo_nuevo ? ' class="table-warning"' : '') + '><td><span class="ct-tag ct-tag-e">' + esc(EMP_CORTA[s.empresa] || s.empresa_nombre) + '</span></td>' +
+      return '<tr' + (s.caducado ? ' class="table-secondary text-muted"' : s.archivo_nuevo ? ' class="table-warning"' : '') +
+        '><td><span class="ct-tag ct-tag-e">' + esc(EMP_CORTA[s.empresa] || s.empresa_nombre) + '</span></td>' +
         '<td><code>' + esc(s.cuenta) + '</code> ' + esc(s.cuenta_nombre || '') + '</td>' +
         '<td><a href="#" class="ct-ir-saldo" data-ident="' + esc(s.identificacion) + '">' + esc(s.identificacion) + '</a> ' + esc(s.nombre || '') + '</td>' +
         '<td class="num">' + money(s.saldo) + '</td><td class="num text-muted">' + money(s.archivo) + '</td>' +
-        '<td>' + esc(s.nota) + (s.archivo_nuevo ? '<br><small class="text-warning">El archivo de esta empresa se cargó después: revisa si ya lo trae.</small>' : '') + '</td>' +
+        '<td>' + esc(s.nota) + (s.caducado ? '<br><small class="text-muted"><strong>Caducó:</strong> ' + esc(s.motivo) + ' Ya no se aplica.</small>'
+                                 : s.archivo_nuevo ? '<br><small class="text-warning">El archivo de esta empresa se cargó después: revisa si ya lo trae.</small>' : '') + '</td>' +
         '<td class="text-nowrap"><small>' + esc(s.por) + '<br>' + esc(s.en) + '</small></td>' +
         '<td>' + (CERRADA ? '' : '<button type="button" class="btn btn-link btn-sm p-0 ct-saldo-quitar" data-ident="' + esc(s.identificacion) +
           '" data-empresa="' + esc(s.empresa) + '" data-cuenta="' + esc(s.cuenta) + '">quitar</button>') + '</td></tr>';
