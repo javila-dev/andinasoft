@@ -144,6 +144,7 @@
                 <th class="col-c col-prov">Proveedor</th>
                 <th class="col-c">Oficina</th>
                 <th class="col-c">Aprobador</th>
+                <th class="col-c">WhatsApp</th>
                 <th class="col-c">Dias</th>
                 <th class="col-c">Valor</th>
                 <th class="col-c">Acciones</th>
@@ -382,6 +383,7 @@
 {% endblock %}
 
 {% block js %}
+{% include "accounting/_gasto_notificacion_whatsapp_js.html" %}
 <script>
 const CSRF = '{{ csrf_token }}';
 let tabla, tablaSeguimiento, radicadoActual = null, empresaRad = '', radicadoValor = 0, radicadoPagoNeto = null;
@@ -675,6 +677,17 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
+function seguirAvisoWhatsapp(radicado, prefijo) {
+  prefijo = prefijo || '';
+  showAlert('info', prefijo + '<i class="fas fa-spinner fa-spin mr-1"></i>Enviando WhatsApp al aprobador del radicado #' +
+    radicado + '… esperando confirmación.');
+  NotifWhatsapp.seguir(radicado, null, function(n) {
+    var m = NotifWhatsapp.mensaje(n);
+    showAlert(m.tipo, prefijo + 'Radicado #' + radicado + ': ' + m.html);
+    if (typeof loadTableSeguimiento === 'function') loadTableSeguimiento();
+  });
+}
+
 function btnAccionIcon(cls, icon, title, attrs) {
   return '<button type="button" class="btn btn-xs btn-icon ' + cls + '" ' +
     'data-tip="' + escapeHtml(title) + '" ' +
@@ -751,6 +764,7 @@ function initTablaSeguimientoSiHaceFalta() {
       { data: 'nombretercero', className: 'col-c col-prov', render: function(v) { return cellTruncado(v, 22); } },
       { data: 'oficina', className: 'col-c', defaultContent: '—' },
       { data: 'gasto_aprobador_asignado', className: 'col-c', defaultContent: '—', render: function(v) { return v || '—'; } },
+      { data: 'notificacion_whatsapp', className: 'col-c text-nowrap', defaultContent: '—', orderable: false, render: function(n) { return NotifWhatsapp.badge(n); } },
       { data: 'dias_pendiente_aprobacion', className: 'col-c', render: function(v, t, row) { return renderDiasAprobacion(row); } },
       { data: 'valor', className: 'col-c text-nowrap', render: function(v) { return v != null ? Number(v).toLocaleString('es-CO') : ''; } },
       { data: null, className: 'col-c text-nowrap btn-group-acciones', orderable: false, render: function(d, t, row) {
@@ -759,7 +773,7 @@ function initTablaSeguimientoSiHaceFalta() {
           btnAccionIcon('btn-outline-secondary btn-soporte-seg', 'fa-file-pdf', 'Ver PDF soporte');
       }}
     ],
-    order: [[5, 'desc'], [0, 'desc']],
+    order: [[6, 'desc'], [0, 'desc']],
     autoWidth: false,
     scrollX: true,
     language: { url: '//cdn.datatables.net/plug-ins/1.10.24/i18n/Spanish.json' }
@@ -954,7 +968,7 @@ $(function() {
       headers: { 'X-CSRFToken': CSRF },
       data: JSON.stringify({ radicado: row.pk }),
       success: function() {
-        showAlert('success', 'Recordatorio enviado al aprobador por n8n.');
+        seguirAvisoWhatsapp(row.pk);
       },
       error: function(xhr) {
         showAlert('danger', (xhr.responseJSON || {}).detail || 'Error al enviar recordatorio');
@@ -1020,10 +1034,11 @@ $(function() {
       }),
       success: function(res) {
         $('#modalReasignar').modal('hide');
-        var msg = res.notifico_aprobador
-          ? 'Asignacion corregida. Se notifico al nuevo aprobador por n8n.'
-          : 'Asignacion corregida (sin cambio de aprobador; no se envio aviso n8n).';
-        showAlert('success', msg);
+        if (res.notifico_aprobador) {
+          seguirAvisoWhatsapp(rowReasignar.pk, 'Asignacion corregida. ');
+        } else {
+          showAlert('success', 'Asignacion corregida (sin cambio de aprobador; no se envio aviso por WhatsApp).');
+        }
         loadTableSeguimiento();
         actualizarResumenSeguimiento();
       },
@@ -1309,10 +1324,13 @@ $(function() {
       success: function(res) {
         $('#modalAsignar').modal('hide');
         var fac = res.factura || {};
-        var msg = fac.gasto_aprobacion_estado === 'aprobado'
-          ? (fac.gasto_es_canje ? 'Asignación guardada. Gasto en canje listo para tesorería.' : 'Asignación guardada. Gasto aprobado.')
-          : 'Asignación guardada. Pendiente de aprobación.';
-        showAlert('success', msg);
+        if (fac.gasto_aprobacion_estado === 'aprobado') {
+          showAlert('success', fac.gasto_es_canje ? 'Asignación guardada. Gasto en canje listo para tesorería.' : 'Asignación guardada. Gasto aprobado.');
+        } else if (fac.gasto_aprobador_asignado_id) {
+          seguirAvisoWhatsapp(fac.pk, 'Asignación guardada. Pendiente de aprobación. ');
+        } else {
+          showAlert('success', 'Asignación guardada. Pendiente de aprobación.');
+        }
         refrescarPantallaAsignar();
       },
       error: function(xhr) {

@@ -47,7 +47,11 @@ from accounting.gasto_aprobacion import (
     usuario_puede_ver_soporte_gasto,
 )
 from accounting.gasto_aprobacion_link import verify_gasto_aprobacion_link_token
-from accounting.gasto_n8n_notify import ensure_soporte_radicado_descargable
+from accounting.gasto_n8n_notify import (
+    ensure_soporte_radicado_descargable,
+    registrar_resultado_envio,
+    ultimos_envios_por_factura,
+)
 from accounting.journal_cxp import (
     detalle_pago_desde_factura,
     parsear_journal_para_radicado,
@@ -247,8 +251,31 @@ def ajax_gastos_alegra_pendientes_aprobar(request):
     if solo_atrasados:
         qs = qs.filter(gasto_asignado_en__lte=gasto_aprobacion_atraso_cutoff())
     qs = qs.order_by('-gasto_asignado_en', '-pk')
-    data = [factura_a_dict(f) for f in qs[:500]]
+    facturas = list(qs[:500])
+    data = [factura_a_dict(f) for f in facturas]
+    if es_contabilidad:
+        envios = ultimos_envios_por_factura([f.pk for f in facturas])
+        for row in data:
+            row['notificacion_whatsapp'] = envios.get(row['pk'])
     return JsonResponse({'data': data, 'es_contabilidad': es_contabilidad})
+
+
+@login_required
+@require_http_methods(['GET'])
+def ajax_gastos_alegra_notificacion_estado(request):
+    """Último aviso WhatsApp al aprobador de uno o varios radicados (?radicado=1&radicado=2)."""
+    if not check_groups(request, ('Contabilidad',), raise_exception=False) and not request.user.is_superuser:
+        return _json_error('Sin permiso Contabilidad.', 403)
+    pks = []
+    for raw in request.GET.getlist('radicado'):
+        try:
+            pks.append(int(raw))
+        except (TypeError, ValueError):
+            continue
+    if not pks:
+        return _json_error('radicado es requerido.', 400)
+    envios = ultimos_envios_por_factura(pks[:100])
+    return JsonResponse({'data': {str(pk): envios.get(pk) for pk in pks[:100]}})
 
 
 @login_required
@@ -665,7 +692,11 @@ def ajax_gastos_alegra_recordar_aprobador(request):
         radicado = body.get('radicado')
         fac = Facturas.objects.get(pk=radicado)
         recordar_aprobador_gasto_alegra(request, factura=fac)
-        return JsonResponse({'ok': True, 'factura': factura_a_dict(fac)})
+        return JsonResponse({
+            'ok': True,
+            'factura': factura_a_dict(fac),
+            'notificacion_whatsapp': ultimos_envios_por_factura([fac.pk]).get(fac.pk),
+        })
     except Facturas.DoesNotExist:
         return _json_error('Radicado no encontrado.', 404)
     except PermissionError as exc:
@@ -986,3 +1017,54 @@ def webhook_n8n_gasto_aprobacion(request):
     except Exception as exc:
         logger.exception('webhook_n8n_gasto_aprobacion radicado=%s', radicado)
         return _json_error(exc, 500)
+
+
+def _parse_bool_flag(raw):
+    if isinstance(raw, bool):
+        return raw
+    return str(raw or '').strip().lower() in ('1', 'true', 'yes', 'si', 'sí', 'ok', 'enviado')
+
+
+def _detalle_texto(raw):
+    if raw is None:
+        return ''
+    if isinstance(raw, (dict, list)):
+        try:
+            return json.dumps(raw, ensure_ascii=False)[:2000]
+        except (TypeError, ValueError):
+            return str(raw)[:2000]
+    return str(raw)[:2000]
+
+
+@csrf_exempt
+@require_http_methods(['POST'])
+def webhook_n8n_gasto_notificacion_resultado(request):
+    """
+    n8n reporta si Evolution API envió (o no) el WhatsApp al aprobador.
+    POST /accounting/webhooks/n8n/gasto-notificacion-resultado
+    Body: {"envio_id": 123, "ok": true|false, "detalle": "..."}
+    Auth: mismo Bearer que webhooks salientes, X-Andina-Webhook-Secret o Token APIToken.
+    """
+    ok_auth, err_response = n8n_inbound_authorized(request)
+    if not ok_auth:
+        return err_response
+    try:
+        body = json.loads(request.body.decode() or '{}')
+    except (json.JSONDecodeError, TypeError, ValueError, UnicodeDecodeError):
+        return JsonResponse({'detail': 'JSON inválido.'}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({'detail': 'JSON inválido.'}, status=400)
+
+    try:
+        envio_id = int(body.get('envio_id'))
+    except (TypeError, ValueError):
+        return JsonResponse({'detail': 'envio_id (entero) es requerido.'}, status=400)
+    if 'ok' not in body:
+        return JsonResponse({'detail': 'ok (booleano) es requerido.'}, status=400)
+
+    ok = _parse_bool_flag(body.get('ok'))
+    detalle = _detalle_texto(body.get('detalle') if body.get('detalle') is not None else body.get('error'))
+    envio = registrar_resultado_envio(envio_id, ok=ok, detalle=detalle)
+    if not envio:
+        return JsonResponse({'detail': 'envio_id no encontrado.'}, status=404)
+    return JsonResponse({'ok': True, 'envio_id': envio.pk, 'estado': envio.estado})

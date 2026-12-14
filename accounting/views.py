@@ -82,6 +82,8 @@ from accounting.gasto_aprobacion_views import (
     ajax_gastos_alegra_aprobar,
     ajax_gastos_alegra_reasignar,
     ajax_gastos_alegra_recordar_aprobador,
+    ajax_gastos_alegra_notificacion_estado,
+    webhook_n8n_gasto_notificacion_resultado,
     ajax_gastos_alegra_soporte_pdf,
     ajax_gastos_alegra_crear,
     ajax_gastos_alegra_journal_preview,
@@ -7813,11 +7815,13 @@ urls = [
     path('ajax/gastos-alegra/aprobar', ajax_gastos_alegra_aprobar),
     path('ajax/gastos-alegra/reasignar', ajax_gastos_alegra_reasignar),
     path('ajax/gastos-alegra/recordar-aprobador', ajax_gastos_alegra_recordar_aprobador),
+    path('ajax/gastos-alegra/notificacion-estado', ajax_gastos_alegra_notificacion_estado),
     path(
         'ajax/gastos-alegra/soporte-pdf/<int:radicado_pk>',
         ajax_gastos_alegra_soporte_pdf,
     ),
     path('webhooks/n8n/gasto-aprobacion', webhook_n8n_gasto_aprobacion),
+    path('webhooks/n8n/gasto-notificacion-resultado', webhook_n8n_gasto_notificacion_resultado),
     path(
         'webhooks/n8n/gastos-alegra/soporte-pdf/<int:radicado_pk>',
         webhook_n8n_gasto_soporte_pdf,

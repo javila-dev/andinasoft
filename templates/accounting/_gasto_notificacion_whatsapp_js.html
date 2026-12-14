@@ -1,0 +1,87 @@
+<script>
+/* Estado del aviso WhatsApp al aprobador (n8n + Evolution API). Compartido por asignar/aprobar. */
+var NotifWhatsapp = (function() {
+  var URL_ESTADO = '/accounting/ajax/gastos-alegra/notificacion-estado';
+  var POLL_MS = 3000;
+  var POLL_MAX_MS = 60000;
+
+  function esc(s) {
+    return $('<div>').text(s == null ? '' : String(s)).html();
+  }
+
+  function fecha(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' });
+  }
+
+  function badge(n) {
+    if (!n) return '<span class="text-muted" title="Sin registro de envío">—</span>';
+    var cuando = fecha(n.creado_en);
+    var detalle = n.detalle ? ' · ' + n.detalle : '';
+    switch (n.estado_visible) {
+      case 'enviado':
+        return '<span class="badge badge-success" title="' + esc('WhatsApp enviado ' + cuando) + '">' +
+          '<i class="fas fa-check mr-1"></i>Enviado</span>';
+      case 'error':
+        return '<span class="badge badge-danger" title="' + esc('No se envió (' + cuando + ')' + detalle) + '">' +
+          '<i class="fas fa-times mr-1"></i>Falló</span>';
+      case 'sin_confirmar':
+        return '<span class="badge badge-warning" title="' +
+          esc('n8n no confirmó el envío (' + cuando + '). Revise WhatsApp/Evolution API y use Recordar.') + '">' +
+          '<i class="fas fa-question mr-1"></i>Sin confirmar</span>';
+      default:
+        return '<span class="badge badge-secondary" title="' + esc('Enviando desde ' + cuando) + '">' +
+          '<i class="fas fa-spinner fa-spin mr-1"></i>Enviando</span>';
+    }
+  }
+
+  function mensaje(n) {
+    if (!n) return { tipo: 'warning', html: 'No hay registro del aviso por WhatsApp.' };
+    if (n.estado_visible === 'enviado') {
+      return { tipo: 'success', html: '<i class="fas fa-check mr-1"></i>WhatsApp enviado al aprobador.' };
+    }
+    if (n.estado_visible === 'error') {
+      return {
+        tipo: 'danger',
+        html: '<i class="fas fa-times mr-1"></i><strong>El WhatsApp NO se envió.</strong> ' + esc(n.detalle || '') +
+          '<br><small>Verifique la conexión de Evolution API y use <strong>Recordar</strong> para reenviarlo.</small>'
+      };
+    }
+    return {
+      tipo: 'warning',
+      html: '<i class="fas fa-question mr-1"></i><strong>No hubo confirmación del envío por WhatsApp.</strong> ' +
+        '<small>Puede que Evolution API esté desconectado; revise el estado más tarde o use <strong>Recordar</strong>.</small>'
+    };
+  }
+
+  /**
+   * Consulta el estado hasta que n8n confirme (enviado/error) o se agote el tiempo.
+   * onUpdate(n) se llama en cada respuesta; onDone(n, final) al terminar.
+   */
+  function seguir(radicado, onUpdate, onDone) {
+    var inicio = Date.now();
+    function tick() {
+      $.getJSON(URL_ESTADO, { radicado: radicado })
+        .done(function(res) {
+          var n = (res.data || {})[String(radicado)] || null;
+          if (onUpdate) onUpdate(n);
+          var final = !n || n.estado !== 'enviando';
+          if (final || Date.now() - inicio >= POLL_MAX_MS) {
+            if (n && !final) n = $.extend({}, n, { estado_visible: 'sin_confirmar' });
+            if (onDone) onDone(n);
+            return;
+          }
+          setTimeout(tick, POLL_MS);
+        })
+        .fail(function() {
+          if (onDone) onDone(null);
+        });
+    }
+    tick();
+  }
+
+  return { badge: badge, mensaje: mensaje, seguir: seguir };
+})();
+</script>

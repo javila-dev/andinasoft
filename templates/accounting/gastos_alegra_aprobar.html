@@ -67,7 +67,7 @@
           <th>Empresa</th>
           <th>Proveedor</th>
           <th>Oficina</th>
-          {% if es_contabilidad %}<th>Aprobador</th>{% endif %}
+          {% if es_contabilidad %}<th>Aprobador</th><th>WhatsApp</th>{% endif %}
           <th>Dias</th>
           <th>Valor</th>
           <th>Nota contable</th>
@@ -154,6 +154,7 @@
 {% endblock %}
 
 {% block js %}
+{% include "accounting/_gasto_notificacion_whatsapp_js.html" %}
 <script>
 const CSRF = '{{ csrf_token }}';
 const ES_CONTABILIDAD = {{ es_contabilidad|yesno:"true,false" }};
@@ -187,6 +188,17 @@ function renderDiasAprobacion(row) {
   var cls = row.atrasado_aprobacion ? 'text-danger font-weight-bold' : 'text-muted';
   var txt = n === 0 ? 'Hoy' : (n === 1 ? '1 dia' : (n + ' dias'));
   return '<span class="' + cls + '">' + txt + '</span>';
+}
+
+function seguirAvisoWhatsapp(radicado, prefijo) {
+  prefijo = prefijo || '';
+  showAlert('info', prefijo + '<i class="fas fa-spinner fa-spin mr-1"></i>Enviando WhatsApp al aprobador del radicado #' +
+    radicado + '… esperando confirmación.');
+  NotifWhatsapp.seguir(radicado, null, function(n) {
+    var m = NotifWhatsapp.mensaje(n);
+    showAlert(m.tipo, prefijo + 'Radicado #' + radicado + ': ' + m.html);
+    if (tabla) tabla.ajax.reload(null, false);
+  });
 }
 
 function btnAccionIcon(cls, icon, title, attrs) {
@@ -239,6 +251,12 @@ $(function() {
       data: 'gasto_aprobador_asignado',
       defaultContent: '—',
       render: function(t) { return t || '—'; }
+    });
+    columns.push({
+      data: 'notificacion_whatsapp',
+      defaultContent: '—',
+      orderable: false,
+      render: function(n) { return NotifWhatsapp.badge(n); }
     });
   }
   columns.push({
@@ -358,7 +376,7 @@ $(function() {
         headers: { 'X-CSRFToken': CSRF },
         data: JSON.stringify({ radicado: row.pk }),
         success: function() {
-          showAlert('success', 'Recordatorio enviado al aprobador por n8n.');
+          seguirAvisoWhatsapp(row.pk);
         },
         error: function(xhr) {
           showAlert('danger', (xhr.responseJSON || {}).detail || 'Error al enviar recordatorio');
@@ -418,10 +436,11 @@ $(function() {
         }),
         success: function(res) {
           $('#modalReasignar').modal('hide');
-          var msg = res.notifico_aprobador
-            ? 'Asignación corregida. Se notificó al nuevo aprobador por n8n.'
-            : 'Asignación corregida (sin cambio de aprobador; no se envió aviso n8n).';
-          showAlert('success', msg);
+          if (res.notifico_aprobador) {
+            seguirAvisoWhatsapp(rowReasignar.pk, 'Asignación corregida. ');
+          } else {
+            showAlert('success', 'Asignación corregida (sin cambio de aprobador; no se envió aviso por WhatsApp).');
+          }
           loadTable();
         },
         error: function(xhr) {

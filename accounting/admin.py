@@ -38,6 +38,19 @@ class adminGastoContableNotificacion(admin.ModelAdmin):
     autocomplete_fields = ['user']
 
 
+@admin.register(models.GastoNotificacionEnvio)
+class adminGastoNotificacionEnvio(admin.ModelAdmin):
+    list_display = ['pk', 'factura_id', 'destinatario', 'telefono', 'trigger', 'estado', 'creado_en', 'actualizado_en']
+    list_filter = ['estado', 'canal', 'trigger']
+    search_fields = ['factura__nroradicado', 'telefono', 'destinatario__username', 'detalle']
+    date_hierarchy = 'creado_en'
+    readonly_fields = [f.name for f in models.GastoNotificacionEnvio._meta.fields]
+    list_select_related = ['destinatario']
+
+    def has_add_permission(self, request):
+        return False
+
+
 @admin.register(models.GastoNotificacionOficina)
 class adminGastoNotificacionOficina(admin.ModelAdmin):
     list_display = ['codigo', 'etiqueta']

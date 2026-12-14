@@ -364,6 +364,63 @@ class history_facturas(models.Model):
         verbose_name = 'Historial factura'
         verbose_name_plural = 'Historial Facturas'
 
+
+class GastoNotificacionEnvio(models.Model):
+    """
+    Un aviso enviado al aprobador de un gasto Alegra (WhatsApp vía n8n / Evolution API).
+    Queda en `enviando` hasta que n8n confirma el resultado por webhook de retorno.
+    """
+    ESTADO_ENVIANDO = 'enviando'
+    ESTADO_ENVIADO = 'enviado'
+    ESTADO_ERROR = 'error'
+    ESTADO_CHOICES = (
+        (ESTADO_ENVIANDO, 'Enviando'),
+        (ESTADO_ENVIADO, 'Enviado'),
+        (ESTADO_ERROR, 'Error'),
+    )
+
+    factura = models.ForeignKey(
+        Facturas,
+        on_delete=models.CASCADE,
+        related_name='notificaciones_envio',
+        db_constraint=False,
+    )
+    evento = models.CharField(max_length=64)
+    trigger = models.CharField(max_length=64, blank=True, default='')
+    canal = models.CharField(max_length=32, default='whatsapp')
+    destinatario = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='gasto_notificaciones_recibidas',
+        db_constraint=False,
+    )
+    telefono = models.CharField(max_length=32, blank=True, default='')
+    estado = models.CharField(max_length=16, choices=ESTADO_CHOICES, default=ESTADO_ENVIANDO)
+    detalle = models.TextField(blank=True, default='')
+    enviado_por = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='gasto_notificaciones_enviadas',
+        db_constraint=False,
+    )
+    creado_en = models.DateTimeField(auto_now_add=True)
+    actualizado_en = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Envío notificación gasto Alegra'
+        verbose_name_plural = 'Envíos notificación gasto Alegra'
+        indexes = [
+            models.Index(fields=['factura', '-creado_en'], name='gasto_notif_env_fac_idx'),
+        ]
+
+    def __str__(self):
+        return f'#{self.factura_id} {self.canal} {self.estado}'
+
+
 class conciliaciones(models.Model):
     id_concilacion = models.AutoField(primary_key=True)
     empresa = models.ForeignKey(empresas,on_delete=models.CASCADE)
