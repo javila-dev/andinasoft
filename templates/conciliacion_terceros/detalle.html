@@ -288,8 +288,9 @@
     <div class="col-6 col-md-3 mb-2"><div class="ct-kpi"><div class="lbl">Andinasoft</div><div class="val">${{ total_andina|floatformat:0|intcomma }}</div></div></div>
     <div class="col-6 col-md-3 mb-2"><div class="ct-kpi"><div class="lbl">Contabilidad</div><div class="val">${{ total_contable|floatformat:0|intcomma }}</div></div></div>
     <div class="col-6 col-md-3 mb-2"><div class="ct-kpi"><div class="lbl">Diferencia (contabilidad − Andinasoft)</div><div class="val {% if diferencia_total < 0 %}neg{% endif %}">${{ diferencia_total|floatformat:0|intcomma }}</div></div></div>
-    <div class="col-6 col-md-3 mb-2"><div class="ct-kpi"><div class="lbl">Revisión de los que no cuadran</div>
-      <div class="progress ct-progress my-2" role="progressbar" aria-label="Avance de la revisión"><div class="progress-bar bg-success" id="prog-bar" style="width:0%"></div></div>
+    <div class="col-6 col-md-3 mb-2"><div class="ct-kpi"><div class="lbl">Conciliado</div>
+      <div class="val" id="conc-pct">—</div>
+      <div class="progress ct-progress my-2" role="progressbar" aria-label="Terceros conciliados"><div class="progress-bar bg-success" id="prog-bar" style="width:0%"></div></div>
       <small class="text-muted" id="prog-txt"></small></div></div>
   </div>
 
@@ -343,6 +344,7 @@
 
   <div class="d-flex flex-wrap align-items-center mb-2">
     <div class="btn-group btn-group-sm ct-vista mr-3" role="group" aria-label="Cómo ver la conciliación">
+      <button type="button" class="btn btn-outline-secondary" data-vista="proyecto"><i class="fas fa-layer-group mr-1"></i>Por proyecto</button>
       <button type="button" class="btn btn-outline-secondary active" data-vista="terceros"><i class="fas fa-user mr-1"></i>Por tercero</button>
       <button type="button" class="btn btn-outline-secondary" data-vista="adj"><i class="fas fa-home mr-1"></i>Por negocio (ADJ)</button>
     </div>
@@ -473,6 +475,16 @@
     <div class="card-body p-2 ct-tabla-wrap">
       <table id="tabla" class="display compact" style="width:100%">
         <thead><tr><th>Id</th><th>Nombre</th><th>Andinasoft en</th><th>Contabilidad en</th><th class="num">Andinasoft</th><th class="num">Contabilidad</th><th class="num">Diferencia</th><th>Estado</th><th>Alertas / observación</th><th>Revisión</th></tr></thead>
+      </table>
+    </div>
+  </div>
+  <div class="card v-proyecto" style="display:none">
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0" id="tabla-proy">
+        <thead class="thead-light"><tr><th>Proyecto</th><th class="num">Negocios</th><th class="num">Conciliados</th>
+          <th class="num">Pendientes</th><th class="num">Andinasoft</th><th class="num">Contabilidad</th>
+          <th class="num">Diferencia</th><th style="width:150px">Avance</th><th></th></tr></thead>
+        <tbody></tbody>
       </table>
     </div>
   </div>
@@ -929,17 +941,31 @@
     ]
   });
 
+  // Conciliado = cuadra, o la diferencia quedó justificada y revisada. Lo demás está pendiente, y por eso
+  // aparece en el avance: el trabajo de conciliar es vaciar esa cola.
+  function conciliadaLinea(l) { return l.estado === 'cuadrado' || l.estado === 'justificado'; }
+  function conciliadoAdj(a) { return a.resultado === 'cuadra' || a.resultado === 'justificado'; }
+
   function refrescarConteos() {
     var c = {}; Object.keys(ESTADOS).forEach(function (k) { c[k] = 0; });
     LINEAS.forEach(function (l) { if (pasa(l, true)) c[l.estado]++; });
     Object.keys(c).forEach(function (k) { $('#cnt-' + k).text(fmt.format(c[k])); });
-    var porRevisar = LINEAS.filter(function (l) { return l.estado !== 'cuadrado'; });
-    var hechas = porRevisar.filter(function (l) { return l.revision !== 'pendiente'; }).length;
-    var pct = porRevisar.length ? Math.round(hechas * 100 / porRevisar.length) : 100;
+    // Conciliado es lo mismo en todas las vistas: cuadra, o alguien justificó la diferencia y la dejó revisada.
+    var ok = LINEAS.filter(conciliadaLinea).length;
+    var pct = LINEAS.length ? Math.round(ok * 100 / LINEAS.length) : 100;
+    $('#conc-pct').text(pct + '%');
     $('#prog-bar').css('width', pct + '%');
-    $('#prog-txt').text(hechas + ' de ' + porRevisar.length + ' terceros con diferencia revisados (' + pct + '%)');
+    var porRevisar = LINEAS.filter(function (l) { return !conciliadaLinea(l); });
+    var hechas = porRevisar.filter(function (l) { return l.revision !== 'pendiente'; }).length;
+    $('#prog-txt').html(fmt.format(ok) + ' de ' + fmt.format(LINEAS.length) + ' terceros<br>' +
+      (porRevisar.length ? fmt.format(hechas) + ' de ' + fmt.format(porRevisar.length) + ' pendientes ya revisados'
+                         : 'no queda ninguno pendiente'));
   }
-  function redibujar() { tabla.draw(); refrescarConteos(); filtrarSinMov(); if (vista === 'adj') dibujarAdj(); }
+  function redibujar() {
+    tabla.draw(); refrescarConteos(); filtrarSinMov();
+    if (vista === 'adj') dibujarAdj();
+    if (vista === 'proyecto') dibujarProy();
+  }
 
   // Los negocios sin movimiento no tienen línea, así que no pasan por la tabla: se filtran con el mismo buscador.
   function filtrarSinMov() {
@@ -1088,15 +1114,56 @@
     ADJS.forEach(function (a) { if (pasaAdj(a, true)) c[a.resultado]++; });
     Object.keys(c).forEach(function (k) { $('#cnt-adj-' + k).text(fmt.format(c[k])); });
   }
+  // ---- Vista por proyecto ----
+  // El avance de un proyecto son sus negocios conciliados sobre el total. Se arma con los mismos ADJS, para que
+  // nadie pueda contar una cosa aquí y otra en la tabla de negocios.
+  function dibujarProy() {
+    if (adjSucio) construirAdjs();
+    var por = {}, filas = [];
+    ADJS.forEach(function (a) {
+      var p = por[a.proyecto];
+      if (!p) { p = por[a.proyecto] = { proyecto: a.proyecto, n: 0, ok: 0, andina: 0, contable: 0, dif: 0 }; filas.push(p); }
+      p.n++; if (conciliadoAdj(a)) p.ok++;
+      p.andina += a.andina; p.contable += a.contable; p.dif += a.dif;
+    });
+    // Primero donde queda trabajo.
+    filas.sort(function (x, y) { return (y.n - y.ok) - (x.n - x.ok) || x.proyecto.localeCompare(y.proyecto); });
+    var tot = { n: 0, ok: 0, andina: 0, contable: 0, dif: 0 };
+    filas.forEach(function (p) { tot.n += p.n; tot.ok += p.ok; tot.andina += p.andina; tot.contable += p.contable; tot.dif += p.dif; });
+    $('#tabla-proy tbody').html(filas.map(function (p) {
+      var pend = p.n - p.ok, pct = p.n ? Math.round(p.ok * 100 / p.n) : 100;
+      return '<tr><td><strong>' + esc(p.proyecto) + '</strong></td>' +
+        '<td class="num">' + fmt.format(p.n) + '</td>' +
+        '<td class="num ct-ok">' + fmt.format(p.ok) + '</td>' +
+        '<td class="num' + (pend ? ' ct-bad' : ' text-muted') + '">' + fmt.format(pend) + '</td>' +
+        '<td class="num">' + money(p.andina) + '</td><td class="num">' + money(p.contable) + '</td>' +
+        '<td class="num' + (Math.abs(p.dif) > TOL ? ' neg' : '') + '">' + money(p.dif) + '</td>' +
+        '<td><div class="progress ct-progress"><div class="progress-bar ' + (pct >= 100 ? 'bg-success' : pct >= 80 ? 'bg-info' : 'bg-warning') +
+        '" style="width:' + pct + '%"></div></div><small class="text-muted">' + pct + '%</small></td>' +
+        '<td class="text-right"><button type="button" class="btn btn-sm btn-outline-secondary py-0 proy-ver text-nowrap" data-proyecto="' +
+        esc(p.proyecto) + '">Ver sus negocios</button></td></tr>';
+    }).join('') + (filas.length > 1 ? '<tr class="font-weight-bold"><td>Total</td><td class="num">' + fmt.format(tot.n) +
+      '</td><td class="num">' + fmt.format(tot.ok) + '</td><td class="num">' + fmt.format(tot.n - tot.ok) +
+      '</td><td class="num">' + money(tot.andina) + '</td><td class="num">' + money(tot.contable) +
+      '</td><td class="num">' + money(tot.dif) + '</td><td colspan="2"></td></tr>' : ''));
+  }
+  $('#tabla-proy').on('click', '.proy-ver', function () {
+    $('#f-proyecto').val(String($(this).data('proyecto'))).trigger('change');
+    cambiarVista('adj');
+  });
+
   function cambiarVista(v) {
     vista = v;
     $('.ct-vista .btn').removeClass('active').filter('[data-vista="' + v + '"]').addClass('active');
-    $('.v-terceros').toggle(v === 'terceros'); $('.v-adj').toggle(v === 'adj');
+    $('.v-terceros').toggle(v === 'terceros'); $('.v-adj').toggle(v === 'adj'); $('.v-proyecto').toggle(v === 'proyecto');
+    if (v === 'proyecto') dibujarProy();
     var sinNeg = LINEAS.filter(function (l) { return !l.negocios.length && Math.abs(Number(l.contable)) > TOL; });
     var sumSin = sinNeg.reduce(function (s, l) { return s + Number(l.contable); }, 0);
     $('#vista-ayuda').html(v === 'adj'
       ? 'Cada fila es un negocio con todos sus titulares: lo que espera Andinasoft contra lo que tienen sus titulares en contabilidad.' +
         (sinNeg.length ? ' No aparecen aquí ' + fmt.format(sinNeg.length) + ' terceros con saldo contable sin negocio (' + fmt.format(sumSin) + '): <a href="#" id="ver-sin-negocio">verlos</a>.' : '')
+      : v === 'proyecto'
+      ? 'Cuánto le falta a cada proyecto. Un negocio está conciliado cuando cuadra, o cuando alguien justificó la diferencia y la dejó revisada.'
       : 'Cada fila es un tercero con todos sus negocios y cuentas.');
     if (v === 'adj' && filtros.proyecto === '__ninguno') { $('#f-proyecto').val(''); filtros.proyecto = ''; }
     try { localStorage.setItem('ct-vista', v); } catch (e) {}
