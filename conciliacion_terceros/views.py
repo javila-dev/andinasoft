@@ -92,7 +92,34 @@ def index(request):
         return redirect('conciliacion-terceros-detalle', pk=conc.pk)
 
     concs = list(Conciliacion.objects.select_related('created_by').prefetch_related('fuentes__empresa')[:50])
-    return render(request, 'conciliacion_terceros/index.html', {'conciliaciones': concs})
+    _avance(concs)
+    return render(request, 'conciliacion_terceros/index.html', {
+        'conciliaciones': concs,
+        # Las que están en revisión son el trabajo de hoy; las cerradas, el histórico.
+        'abiertas': [c for c in concs if c.estado == Conciliacion.ESTADO_BORRADOR],
+        'cerradas': [c for c in concs if c.estado != Conciliacion.ESTADO_BORRADOR],
+    })
+
+
+def _avance(concs):
+    """Le pone a cada conciliación cuánto lleva conciliado, con la misma definición de la pantalla de detalle:
+    una línea está conciliada si cuadra o si alguien justificó la diferencia. Es un conteo, no un recálculo."""
+    por_conc = defaultdict(lambda: {'total': 0, 'conciliados': 0})
+    filas = (ConciliacionLinea.objects.filter(conciliacion__in=concs)
+             .values_list('conciliacion_id', 'estado').annotate(n=Count('id')))
+    for conc_id, estado, n in filas:
+        d = por_conc[conc_id]
+        d['total'] += n
+        if estado in ConciliacionLinea.ESTADOS_RESUELTOS:
+            d['conciliados'] += n
+    for c in concs:
+        d = por_conc.get(c.pk)
+        c.avance = None
+        if d and d['total']:
+            c.avance = dict(d, pendientes=d['total'] - d['conciliados'],
+                            pct=round(d['conciliados'] * 100 / d['total']))
+        cargados = [f.cargado_en or f.created_at for f in c.fuentes.all() if (f.cargado_en or f.created_at)]
+        c.cargado_ultimo = max(cargados) if cargados else None
 
 
 @login_required
