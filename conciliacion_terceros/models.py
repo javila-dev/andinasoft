@@ -285,6 +285,38 @@ class RecaudoReleido(models.Model):
         return f'{self.proyecto} {self.negocio_ref} = {self.total} (al {self.hasta})'
 
 
+class CierrePeriodo(models.Model):
+    """
+    Cómo quedó una conciliación a una fecha de corte, guardado tal cual. Las líneas se recalculan en su sitio
+    cada vez que algo cambia, así que sin esta copia no hay manera de decir después cómo cerró octubre. No se
+    recalcula nunca: es el histórico, y de aquí sale el Excel del periodo.
+    """
+    MOTIVO_CIERRE = 'cierre'
+    MOTIVO_NUEVO_CORTE = 'nuevo_corte'
+    MOTIVO_CHOICES = (
+        (MOTIVO_CIERRE, 'Se cerró la conciliación'),
+        (MOTIVO_NUEVO_CORTE, 'Llegó un archivo con corte posterior'),
+    )
+
+    conciliacion = models.ForeignKey(Conciliacion, on_delete=models.CASCADE, related_name='cierres')
+    fecha_corte = models.DateField()
+    motivo = models.CharField(max_length=20, choices=MOTIVO_CHOICES, default=MOTIVO_CIERRE)
+    totales = models.JSONField(default=dict, blank=True)
+    lineas = models.JSONField(default=list, blank=True)     # un tercero por entrada, con su estado y su revisión
+    archivos = models.JSONField(default=list, blank=True)   # de qué archivos salió, para poder rastrearlo
+    nota = models.TextField(blank=True, default='')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+', db_constraint=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Cierre de periodo'
+        verbose_name_plural = 'Cierres de periodo'
+        ordering = ['-fecha_corte', '-id']
+
+    def __str__(self):
+        return f'Cierre {self.conciliacion_id} al {self.fecha_corte}'
+
+
 class ConciliacionLinea(models.Model):
     """
     Un tercero: lo que le corresponde según Andinasoft (sus negocios) contra la suma de sus

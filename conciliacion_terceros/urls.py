@@ -27,6 +27,7 @@ urlpatterns = [
     path('<int:pk>/negocio/releer', views.negocio_releer, name='conciliacion-terceros-negocio-releer'),
     path('<int:pk>/estado', views.cambiar_estado, name='conciliacion-terceros-estado'),
     path('<int:pk>/exportar', views.exportar, name='conciliacion-terceros-exportar'),
+    path('<int:pk>/cierres/<int:cierre_id>/excel', views.cierre_exportar, name='conciliacion-terceros-cierre-excel'),
     path('<int:pk>/correccion/previa', views.correccion_previa, name='conciliacion-terceros-correccion-previa'),
     path('<int:pk>/correccion', views.correccion_ejecutar, name='conciliacion-terceros-correccion'),
     path('<int:pk>/correccion/<int:correccion_id>/revertir', views.correccion_revertir, name='conciliacion-terceros-correccion-revertir'),

@@ -193,6 +193,11 @@
         {% if conciliacion.estado == 'cerrada' %}<span class="badge badge-dark align-middle">Cerrada</span>{% else %}<span class="badge badge-info align-middle">En revisión</span>{% endif %}
       </h4>
       <small class="text-muted">{{ fuentes|length }} empresa(s) · tolerancia ${{ conciliacion.tolerancia|floatformat:0|intcomma }} · calculada {{ resumen.calculado_en|slice:":16"|cut:"T"|default:"—" }}</small>
+      {% if cierres %}
+      <small class="text-muted d-block">Cierres guardados:
+        {% for c in cierres %}<a href="{% url 'conciliacion-terceros-cierre-excel' conciliacion.pk c.pk %}" title="Baja cómo quedó ese corte, tal como se guardó">{{ c.fecha_corte|date:"d/m/Y" }} <i class="fas fa-file-excel" aria-hidden="true"></i></a>{% if not forloop.last %} · {% endif %}{% endfor %}
+      </small>
+      {% endif %}
     </div>
     <div class="mt-2 mt-md-0">
       {% if conciliacion.estado != 'cerrada' %}

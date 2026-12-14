@@ -44,6 +44,58 @@ def _row(ws, values, money_cols=(), fill=None):
             c.fill = PatternFill('solid', fgColor=fill)
 
 
+def construir_libro_cierre(cierre):
+    """El Excel de un cierre: lo que se guardó ese día, sin recalcular nada."""
+    conc = cierre.conciliacion
+    t = cierre.totales or {}
+    estados = dict(ConciliacionLinea.ESTADO_CHOICES)
+    revisiones = dict(ConciliacionLinea.REVISION_CHOICES)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Resumen'
+    quien = conc.empresa.nombre if conc.empresa_id else 'todas las empresas'
+    ws['A1'] = f'Cierre al {cierre.fecha_corte:%d/%m/%Y} · {quien}'
+    ws['A1'].font = Font(name='Calibri', bold=True, size=14)
+    ws['A2'] = (f'Guardado el {cierre.created_at:%d/%m/%Y %H:%M}'
+                + (f' por {cierre.created_by.get_username()}' if cierre.created_by_id else '')
+                + f' · {cierre.get_motivo_display()}')
+    ws.append([])
+    _header(ws, ['Totales', 'Valor'], [34, 22])
+    _row(ws, ['Andinasoft', Decimal(t.get('andinasoft') or 0)], money_cols=(2,))
+    _row(ws, ['Contabilidad', Decimal(t.get('contabilidad') or 0)], money_cols=(2,))
+    _row(ws, ['Diferencia (contabilidad − Andinasoft)', Decimal(t.get('diferencia') or 0)], money_cols=(2,))
+    _row(ws, ['Terceros', t.get('terceros', 0)])
+    _row(ws, ['Conciliados', t.get('conciliados', 0)])
+    _row(ws, ['Pendientes', t.get('pendientes', 0)])
+    _row(ws, ['Conciliado (%)', t.get('pct', 0)])
+    ws.append([])
+    _header(ws, ['Por estado', 'Terceros'], [34, 22])
+    for k, v in sorted((t.get('por_estado') or {}).items()):
+        _row(ws, [estados.get(k, k), v])
+    ws.append([])
+    _header(ws, ['Archivo', 'Empresa', 'Corte del archivo', 'Generado', 'Cuentas'], [34, 32, 18, 18, 30])
+    for a in cierre.archivos or []:
+        _row(ws, [a.get('archivo', ''), a.get('empresa_nombre', ''), a.get('corte', ''),
+                  a.get('generado_en', ''), ', '.join(a.get('cuentas') or [])])
+
+    dt = wb.create_sheet('Terceros')
+    _header(dt, ['Identificación', 'Nombre', 'Andinasoft', 'Contabilidad', 'Diferencia', 'Capital', 'Intereses',
+                 'Estado', 'Revisión', 'Justificado', 'Nota', 'Revisó'],
+            [16, 34, 18, 18, 18, 16, 16, 22, 20, 16, 40, 16])
+    for l in cierre.lineas or []:
+        _row(dt, [l.get('identificacion'), l.get('nombre'), Decimal(l.get('andinasoft') or 0),
+                  Decimal(l.get('contabilidad') or 0), Decimal(l.get('diferencia') or 0),
+                  Decimal(l.get('capital') or 0), Decimal(l.get('intereses') or 0),
+                  estados.get(l.get('estado'), l.get('estado')),
+                  revisiones.get(l.get('revision'), l.get('revision')),
+                  Decimal(l['justificado']) if l.get('justificado') else None,
+                  l.get('nota'), l.get('revisado_por')],
+             money_cols=(3, 4, 5, 6, 7, 10), fill=ESTADO_FILL.get(l.get('estado')))
+    dt.freeze_panes = 'A2'
+    return wb
+
+
 def construir_libro(conciliacion):
     fuentes = list(conciliacion.fuentes.select_related('empresa'))
     resumen = conciliacion.resumen or {}

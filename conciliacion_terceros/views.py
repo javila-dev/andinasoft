@@ -23,14 +23,15 @@ from django.views.decorators.http import require_http_methods
 
 from andina.decorators import check_groups
 from andinasoft.models import clientes, empresas
-from conciliacion_terceros import engine
-from conciliacion_terceros.export import construir_libro
+from conciliacion_terceros import cierres, engine
+from conciliacion_terceros.export import construir_libro, construir_libro_cierre
 from conciliacion_terceros.formatos import leer_fuente
 from conciliacion_terceros import ajustes as ajustes_srv
 from conciliacion_terceros import correccion, facturacion
 from conciliacion_terceros import incluidos as incluidos_srv
 from conciliacion_terceros.models import (
     AjusteConciliacion,
+    CierrePeriodo,
     ConfigFacturacion,
     FacturaConciliacion,
     CorreccionIdentificacion,
@@ -470,6 +471,8 @@ def detalle(request, pk):
         'empresas_lineas': [(f.empresa_id, _empresa_corta(f.empresa.nombre)) for f in fuentes],
         'proyectos_lineas': [p['proyecto'] for p in resumen.get('proyectos', [])],
         'proyectos_todos': [(p, p not in (conc.proyectos_excluidos or [])) for p in engine.proyectos_conciliables()],
+        # Los cierres guardados: de aquí se baja cómo quedó cada corte, en Excel.
+        'cierres': list(conc.cierres.all()[:12]),
         'estados': ConciliacionLinea.ESTADO_CHOICES,
         'revisiones': ConciliacionLinea.REVISION_CHOICES,
         'resultados_adj': [('cuadra', 'Cuadra'), ('justificado', 'Cuadra con justificación'), ('reparto', 'Cuadra en total, no por titular'), ('diferencia', 'Con diferencia'), ('sin_contable', 'Sin saldo en contabilidad'),
@@ -1967,6 +1970,13 @@ def cambiar_estado(request, pk):
         return redirect('conciliacion-terceros-detalle', pk=pk)
     conc.notas = request.POST.get('notas', conc.notas)
     conc.save(update_fields=['estado', 'notas', 'updated_at'])
+    if accion == 'cerrar':
+        # Las líneas se recalculan en su sitio: sin esta foto no quedaría cómo cerró este corte.
+        cierre = cierres.guardar(conc, CierrePeriodo.MOTIVO_CIERRE, request.user)
+        t = cierre.totales
+        messages.success(request, f'Cerrada y guardada la foto al {conc.fecha_corte:%d/%m/%Y}: '
+                                  f'{t["terceros"]} tercero(s), {t["pct"]}% conciliado. Queda en Excel aunque '
+                                  f'después se reabra.')
     return redirect('conciliacion-terceros-detalle', pk=pk)
 
 
@@ -1998,6 +2008,20 @@ def exportar(request, pk):
     wb = construir_libro(conc)
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     response['Content-Disposition'] = f'attachment; filename="conciliacion_terceros_{conc.fecha_corte:%Y%m%d}.xlsx"'
+    wb.save(response)
+    return response
+
+
+@login_required
+@require_http_methods(['GET'])
+def cierre_exportar(request, pk, cierre_id):
+    """El Excel de un cierre guardado: lo que se congeló ese día, no lo que diga la conciliación hoy."""
+    _guard(request)
+    cierre = get_object_or_404(CierrePeriodo.objects.select_related('conciliacion__empresa', 'created_by'),
+                               pk=cierre_id, conciliacion_id=pk)
+    wb = construir_libro_cierre(cierre)
+    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = f'attachment; filename="cierre_{cierre.fecha_corte:%Y%m%d}.xlsx"'
     wb.save(response)
     return response
 

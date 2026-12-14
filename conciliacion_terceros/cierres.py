@@ -1,0 +1,65 @@
+"""
+Cierres de periodo: cómo quedó una conciliación a una fecha de corte.
+
+Las líneas de una conciliación se recalculan cada vez que algo cambia —se actualizan en su sitio, no se vuelven a
+crear—, así que después de un recálculo ya no se puede saber cómo estaba antes. Mientras el corte era fijo eso
+daba igual; con el corte avanzando a lo largo del año, hay que poder decir «así cerró octubre» aunque el archivo
+de noviembre ya esté cargado. Eso es un cierre: una copia de los totales y de cada tercero con su estado y su
+revisión, guardada tal cual, que ya nadie recalcula. Se guarda al cerrar la conciliación y, más adelante, cuando
+el corte avance.
+"""
+from decimal import Decimal
+
+from conciliacion_terceros.models import CierrePeriodo, ConciliacionLinea
+
+
+def _num(valor):
+    return str(Decimal(valor or 0))
+
+
+def resumen_de(conciliacion, lineas):
+    """Los totales que se guardan en el cierre, con la misma definición de conciliado de las pantallas."""
+    por_estado = {}
+    andina = contable = Decimal(0)
+    conciliados = 0
+    for l in lineas:
+        por_estado[l.estado] = por_estado.get(l.estado, 0) + 1
+        andina += l.saldo_andina
+        contable += l.saldo_contable
+        if l.estado in ConciliacionLinea.ESTADOS_RESUELTOS:
+            conciliados += 1
+    return {
+        'terceros': len(lineas), 'conciliados': conciliados, 'pendientes': len(lineas) - conciliados,
+        'pct': round(conciliados * 100 / len(lineas)) if lineas else 100,
+        'andinasoft': _num(andina), 'contabilidad': _num(contable), 'diferencia': _num(contable - andina),
+        'por_estado': por_estado,
+    }
+
+
+def guardar(conciliacion, motivo, usuario=None, nota=''):
+    """Congela cómo quedó la conciliación a su corte y devuelve el cierre.
+
+    Si ya había uno de ese mismo corte se reemplaza: pasa cuando alguien cierra, reabre para arreglar algo y
+    vuelve a cerrar; lo que vale es lo último.
+    """
+    lineas = list(conciliacion.lineas.select_related('revisado_por').order_by('identificacion'))
+    datos = [{
+        'identificacion': l.identificacion, 'nombre': l.nombre,
+        'andinasoft': _num(l.saldo_andina), 'contabilidad': _num(l.saldo_contable), 'diferencia': _num(l.diferencia),
+        'capital': _num(l.capital), 'intereses': _num(l.intereses),
+        'estado': l.estado, 'revision': l.revision, 'nota': l.nota,
+        'justificado': _num(l.justificado_valor) if l.justificado_valor is not None else '',
+        'revisado_por': l.revisado_por.get_username() if l.revisado_por_id else '',
+    } for l in lineas]
+    archivos = [{
+        'empresa': f.empresa_id, 'empresa_nombre': f.empresa.nombre, 'archivo': f.archivo_nombre,
+        'corte': f.fecha_corte_archivo.isoformat() if f.fecha_corte_archivo else '',
+        'generado_en': f.generado_en.isoformat() if f.generado_en else '',
+        'cuentas': list(f.cuentas_usadas or []),
+    } for f in conciliacion.fuentes.select_related('empresa') if f.confirmada]
+    conciliacion.cierres.filter(fecha_corte=conciliacion.fecha_corte).delete()
+    return CierrePeriodo.objects.create(
+        conciliacion=conciliacion, fecha_corte=conciliacion.fecha_corte, motivo=motivo,
+        totales=resumen_de(conciliacion, lineas), lineas=datos, archivos=archivos,
+        nota=nota or '', created_by=usuario,
+    )
