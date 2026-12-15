@@ -20,6 +20,7 @@ urlpatterns = [
     path('<int:pk>/facturas/<int:factura_id>/<str:accion>', views.factura_accion, name='conciliacion-terceros-factura-accion'),
     path('<int:pk>/', views.detalle, name='conciliacion-terceros-detalle'),
     path('<int:pk>/fuentes', views.fuente_agregar, name='conciliacion-terceros-fuente-agregar'),
+    path('<int:pk>/corte', views.corte_avanzar, name='conciliacion-terceros-corte'),
     path('<int:pk>/fuentes/<int:fuente_id>/cuentas', views.fuente_cuentas, name='conciliacion-terceros-cuentas'),
     path('<int:pk>/fuentes/<int:fuente_id>/quitar', views.fuente_quitar, name='conciliacion-terceros-fuente-quitar'),
     path('<int:pk>/proyectos', views.proyectos, name='conciliacion-terceros-proyectos'),

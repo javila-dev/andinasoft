@@ -181,13 +181,40 @@ def fuente_agregar(request, pk):
     if not balance.nit and balance.empresa_nombre and not _mismo_nombre(balance.empresa_nombre, emp.nombre):
         # SIIGO no trae el NIT en el encabezado: se valida por nombre.
         return rechazar(f'El archivo es de «{balance.empresa_nombre}», no de {emp.nombre}.')
-    if balance.fecha_hasta != conc.fecha_corte:
-        return rechazar(f'El archivo tiene corte {balance.fecha_hasta:%d/%m/%Y} y la conciliación es al '
-                        f'{conc.fecha_corte:%d/%m/%Y}. Exporta el reporte con la misma fecha de corte.')
+    if balance.fecha_hasta < conc.fecha_corte:
+        # Un archivo que retrocede volvería a sumar lo que ya se envió entre las dos fechas.
+        return rechazar(f'El archivo tiene corte {balance.fecha_hasta:%d/%m/%Y} y la conciliación ya va al '
+                        f'{conc.fecha_corte:%d/%m/%Y}. Un archivo anterior volvería a contar los ajustes y cruces '
+                        f'enviados entre las dos fechas. Exporta el reporte al corte de la conciliación o a uno '
+                        f'posterior.')
+    if balance.fecha_hasta > conc.fecha_corte:
+        if conc.anio and balance.fecha_hasta.year != conc.anio:
+            return rechazar(f'El archivo es al {balance.fecha_hasta:%d/%m/%Y} y esta conciliación es de {conc.anio}. '
+                            f'Cada año lleva la suya: abre la de {balance.fecha_hasta.year}.')
+        if conc.fuentes.exclude(empresa=emp).exists():
+            return rechazar('Esta conciliación tiene archivos de varias empresas y todos van al mismo corte. Para '
+                            'mover el corte, la conciliación tiene que ser de una sola empresa.')
+        # Mover el corte cambia el dato del que cuelga todo: se dice antes qué va a pasar y lo confirma quien carga.
+        request.session['corte_pendiente'] = {
+            'conciliacion': conc.pk, 'empresa': emp.pk, 'formato': formato, 'archivo': path, 'nombre': f.name,
+            'corte': balance.fecha_hasta.isoformat(),
+            'generado_en': balance.generado_en.isoformat() if balance.generado_en else '',
+        }
+        return redirect('conciliacion-terceros-corte', pk=conc.pk)
 
+    fuente = _guardar_fuente(conc, emp, formato, path, f.name, balance.fecha_hasta, balance.generado_en, request.user)
+    messages.success(request, f'Archivo de {emp.nombre} leído: {len(balance.cuentas)} cuenta(s). Elige cuáles sumar.')
+    return redirect('conciliacion-terceros-cuentas', pk=conc.pk, fuente_id=fuente.pk)
+
+
+def _guardar_fuente(conc, emp, formato, path, nombre, corte, generado_en, usuario, comparar=True):
+    """Deja el archivo como fuente de la empresa. Guarda al lado el anterior para comparar los saldos, salvo
+    cuando el corte se mueve: ahí los dos archivos son de periodos distintos y compararlos no dice nada."""
     previa = FuenteConciliacion.objects.filter(conciliacion=conc, empresa=emp).first()
     anterior = {}
-    if previa and not previa.confirmada:
+    if not comparar:
+        anterior = {}
+    elif previa and not previa.confirmada:
         anterior = previa.anterior or {}  # se compara siempre contra el último archivo confirmado
     elif previa and previa.archivo and os.path.exists(previa.archivo):
         anterior = {'archivo': previa.archivo, 'formato': previa.formato, 'archivo_nombre': previa.archivo_nombre,
@@ -196,14 +223,60 @@ def fuente_agregar(request, pk):
     # Archivo nuevo: hay que volver a decidir qué movimientos de la conciliación ya trae.
     fuente, _ = FuenteConciliacion.objects.update_or_create(
         conciliacion=conc, empresa=emp,
-        defaults={'formato': formato, 'archivo': path, 'archivo_nombre': f.name,
-                  'fecha_corte_archivo': balance.fecha_hasta, 'generado_en': balance.generado_en,
-                  'created_by': request.user,
+        defaults={'formato': formato, 'archivo': path, 'archivo_nombre': nombre,
+                  'fecha_corte_archivo': corte, 'generado_en': generado_en, 'created_by': usuario,
                   'confirmada': False, 'cuentas_usadas': [], 'cargado_en': timezone.now(),
                   'anterior': anterior, 'incluidos': {}},
     )
-    messages.success(request, f'Archivo de {emp.nombre} leído: {len(balance.cuentas)} cuenta(s). Elige cuáles sumar.')
-    return redirect('conciliacion-terceros-cuentas', pk=conc.pk, fuente_id=fuente.pk)
+    return fuente
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def corte_avanzar(request, pk):
+    """El archivo que se acaba de cargar es de un corte posterior. Antes de mover el corte —que es el dato del
+    que cuelgan todos los cálculos— se cuenta qué va a pasar y lo confirma quien lo carga."""
+    _guard(request)
+    conc = get_object_or_404(Conciliacion.objects.select_related('empresa'), pk=pk)
+    pendiente = request.session.get('corte_pendiente') or {}
+    if pendiente.get('conciliacion') != conc.pk or not os.path.exists(pendiente.get('archivo') or ''):
+        request.session.pop('corte_pendiente', None)
+        messages.error(request, 'No hay ningún archivo esperando para mover el corte: vuelve a cargarlo.')
+        return redirect('conciliacion-terceros-detalle', pk=pk)
+    nuevo = datetime.date.fromisoformat(pendiente['corte'])
+    generado = datetime.date.fromisoformat(pendiente['generado_en']) if pendiente['generado_en'] else None
+    emp = get_object_or_404(empresas, pk=pendiente['empresa'])
+
+    if request.method == 'POST':
+        request.session.pop('corte_pendiente', None)
+        if conc.estado == Conciliacion.ESTADO_CERRADA:
+            os.remove(pendiente['archivo'])
+            messages.error(request, 'La conciliación está cerrada: reábrela si hay que mover el corte.')
+            return redirect('conciliacion-terceros-detalle', pk=pk)
+        if request.POST.get('accion') != 'mover':
+            os.remove(pendiente['archivo'])
+            messages.info(request, f'Archivo descartado. El corte sigue al {conc.fecha_corte:%d/%m/%Y}.')
+            return redirect('conciliacion-terceros-detalle', pk=pk)
+        antes = conc.fecha_corte
+        cierre, quitados = cierres.avanzar(conc, nuevo, request.user)
+        fuente = _guardar_fuente(conc, emp, pendiente['formato'], pendiente['archivo'], pendiente['nombre'],
+                                 nuevo, generado, request.user, comparar=False)
+        t = cierre.totales
+        logger.info('Conciliación %s: %s movió el corte del %s al %s', conc.pk, request.user, antes, nuevo)
+        messages.success(request, f'El corte pasó del {antes:%d/%m/%Y} al {nuevo:%d/%m/%Y}. Quedó guardado cómo '
+                                  f'estaba al {antes:%d/%m/%Y}: {t["terceros"]} tercero(s), {t["pct"]}% conciliado, '
+                                  f'y se baja en Excel desde la ficha.')
+        if quitados:
+            messages.info(request, f'Se quitaron {len(quitados)} recaudo(s) releído(s) a mano que el corte nuevo ya '
+                                   f'alcanza: lo que Andinasoft dice al {nuevo:%d/%m/%Y} ya los incluye.')
+        return redirect('conciliacion-terceros-cuentas', pk=conc.pk, fuente_id=fuente.pk)
+
+    previa = cierres.previa_de_avance(conc, nuevo, generado)
+    return render(request, 'conciliacion_terceros/corte.html', dict(
+        previa, conciliacion=conc, empresa=emp, nuevo_corte=nuevo, generado_en=generado,
+        archivo_nombre=pendiente['nombre'],
+        formato=dict(FuenteConciliacion.FORMATO_CHOICES).get(pendiente['formato'], pendiente['formato']),
+    ))
 
 
 @login_required
@@ -246,11 +319,17 @@ def fuente_cuentas(request, pk, fuente_id):
         if usadas:
             messages.success(request, f'{fuente.empresa.nombre}: {len(usadas)} cuenta(s) seleccionada(s).')
             # El archivo nuevo puede traer ya los saldos que alguien escribió a mano: si no se quitan, se cuentan dos veces.
-            a_mano = conc.saldos_manuales.filter(empresa_id=fuente.empresa_id).count()
-            if a_mano:
-                messages.warning(request, f'{fuente.empresa.nombre} tiene {a_mano} saldo(s) puesto(s) a mano, que siguen '
-                                          'mandando sobre este archivo. Revísalos en «Saldos puestos a mano» y quita los '
+            manuales = conc.saldos_manuales.filter(empresa_id=fuente.empresa_id)
+            mandan = [s for s in manuales if not incluidos_srv.caduco(s, fuente)[0]]
+            caducados = manuales.count() - len(mandan)
+            if mandan:
+                messages.warning(request, f'{fuente.empresa.nombre} tiene {len(mandan)} saldo(s) puesto(s) a mano, que '
+                                          'siguen mandando sobre este archivo porque se pusieron después de que la '
+                                          'contabilidad lo generara. Revísalos en «Saldos puestos a mano» y quita los '
                                           'que el archivo nuevo ya traiga.')
+            if caducados:
+                messages.info(request, f'{caducados} saldo(s) puesto(s) a mano de {fuente.empresa.nombre} caducaron: '
+                                       'este archivo es más nuevo, así que manda él. Se siguen viendo, marcados.')
         else:
             messages.warning(request, f'{fuente.empresa.nombre}: no seleccionaste cuentas, el archivo no suma nada.')
         n_inc = len(fuente.incluidos['ajustes']) + len(fuente.incluidos['facturas'])

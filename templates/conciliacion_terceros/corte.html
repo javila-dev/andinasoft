@@ -1,0 +1,115 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Mover el corte · {{ conciliacion.empresa.nombre|default:"Conciliación" }}{% endblock %}
+
+{% block style %}
+<style>
+  .ct-wrap { max-width: 820px; }
+  .ct-paso { border-left: 3px solid #d5dbd9; padding-left: 14px; margin-bottom: 16px; }
+  .ct-paso.ok { border-left-color: #2f7d4f; }
+  .ct-paso.ojo { border-left-color: #d39e00; }
+  .ct-paso h6 { margin-bottom: 4px; }
+  .ct-chip { display: inline-block; background: #eef2f1; border-radius: 10px; padding: 1px 8px; font-size: 12px; margin: 1px 2px 1px 0; }
+  .num { font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 ct-wrap">
+  <a href="{% url 'conciliacion-terceros-detalle' conciliacion.pk %}" class="small"><i class="fas fa-arrow-left mr-1"></i>Conciliación corte {{ conciliacion.fecha_corte|date:"d/m/Y" }}</a>
+  <h4 class="mt-2 mb-1">Mover el corte al {{ nuevo_corte|date:"d/m/Y" }}</h4>
+  <p class="text-muted small mb-3">
+    La conciliación va al {{ conciliacion.fecha_corte|date:"d/m/Y" }} y el archivo que cargaste
+    —{{ archivo_nombre }}, {{ formato }}— trae corte {{ nuevo_corte|date:"d/m/Y" }}{% if generado_en %},
+    generado por la contabilidad el {{ generado_en|date:"d/m/Y" }}{% endif %}.
+    Mover el corte cambia el dato del que cuelgan todos los cálculos, así que esto es lo que va a pasar.
+  </p>
+
+  {% for m in messages %}
+  <div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %}">{{ m }}</div>
+  {% endfor %}
+
+  <div class="ct-paso ok">
+    <h6>Queda guardado cómo está hoy, al {{ conciliacion.fecha_corte|date:"d/m/Y" }}</h6>
+    <p class="small mb-1 num">
+      {{ resumen.terceros|intcomma }} tercero(s) · {{ resumen.conciliados|intcomma }} conciliado(s)
+      ({{ resumen.pct }}%) · diferencia ${{ resumen.diferencia|floatformat:0|intcomma }}.
+    </p>
+    <p class="small text-muted mb-0">
+      Es el último cálculo{% if calculado_en %}, el de {{ calculado_en|slice:":16"|cut:"T" }}{% endif %}: lo que ves
+      ahora en la ficha. Nadie lo vuelve a recalcular y se baja en Excel cuando quieras.
+      {% if not resumen.terceros %}Todavía no hay líneas calculadas, así que la foto queda vacía.{% endif %}
+    </p>
+  </div>
+
+  <div class="ct-paso">
+    <h6>El corte pasa al {{ nuevo_corte|date:"d/m/Y" }}</h6>
+    <p class="small mb-0">
+      Andinasoft se vuelve a leer hasta esa fecha —entran los recaudos de esos días— y los ajustes, traslados y
+      cruces registrados hasta ahí pasan a contar. Las revisiones, las notas y las justificaciones que ya hiciste
+      se conservan: siguen con su tercero.
+    </p>
+  </div>
+
+  {% if manuales_caducan or manuales_mandan %}
+  <div class="ct-paso {% if manuales_mandan %}ojo{% endif %}">
+    <h6>Saldos puestos a mano</h6>
+    {% if manuales_caducan %}
+    <p class="small mb-1">
+      {{ manuales_caducan|length }} caduca(n): el archivo nuevo es posterior a cuando se escribieron, así que manda
+      él. Se siguen viendo en la ficha, marcados.
+      <span class="d-block mt-1">{% for s in manuales_caducan %}<span class="ct-chip num">{{ s.identificacion }} · {{ s.cuenta }} · ${{ s.saldo|floatformat:0|intcomma }}</span>{% endfor %}</span>
+    </p>
+    {% endif %}
+    {% if manuales_mandan %}
+    <p class="small mb-0">
+      {{ manuales_mandan|length }} sigue(n) mandando, porque se escribieron después de que la contabilidad generara
+      este archivo. Si el archivo ya los trae, quítalos para no contarlos dos veces.
+      <span class="d-block mt-1">{% for s in manuales_mandan %}<span class="ct-chip num">{{ s.identificacion }} · {{ s.cuenta }} · ${{ s.saldo|floatformat:0|intcomma }}</span>{% endfor %}</span>
+    </p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if alcanzados or adelante %}
+  <div class="ct-paso">
+    <h6>Recaudos releídos a mano</h6>
+    {% if alcanzados %}
+    <p class="small mb-1">
+      Se quitan {{ alcanzados|length }}: se leyeron hasta una fecha que el corte nuevo ya alcanza, así que lo que
+      Andinasoft dice al {{ nuevo_corte|date:"d/m/Y" }} ya los incluye. Dejarlos congelaría un número viejo.
+      <span class="d-block mt-1">{% for r in alcanzados %}<span class="ct-chip num">{{ r.proyecto }} {{ r.negocio_ref }} · leído al {{ r.hasta|date:"d/m/Y" }}</span>{% endfor %}</span>
+    </p>
+    {% endif %}
+    {% if adelante %}
+    <p class="small mb-0">
+      Se quedan {{ adelante|length }}, que siguen por delante del corte nuevo.
+      <span class="d-block mt-1">{% for r in adelante %}<span class="ct-chip num">{{ r.proyecto }} {{ r.negocio_ref }} · leído al {{ r.hasta|date:"d/m/Y" }}</span>{% endfor %}</span>
+    </p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="ct-paso">
+    <h6>Después</h6>
+    <p class="small mb-0">
+      Eliges las cuentas del archivo nuevo y decides qué movimientos ya trae —con la fecha de generación casi todo
+      se decide solo— y la conciliación se recalcula al corte nuevo.
+    </p>
+  </div>
+
+  <form method="post" class="mt-4">
+    {% csrf_token %}
+    <button type="submit" name="accion" value="mover" class="btn btn-primary">
+      <i class="fas fa-forward mr-1" aria-hidden="true"></i>Mover el corte al {{ nuevo_corte|date:"d/m/Y" }}
+    </button>
+    <button type="submit" name="accion" value="descartar" class="btn btn-outline-secondary ml-2">
+      Descartar el archivo
+    </button>
+    <span class="small text-muted d-block mt-2">
+      Si lo descartas no cambia nada: la conciliación sigue al {{ conciliacion.fecha_corte|date:"d/m/Y" }}.
+    </span>
+  </form>
+</div>
+{% endblock %}

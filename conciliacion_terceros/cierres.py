@@ -5,8 +5,7 @@ Las líneas de una conciliación se recalculan cada vez que algo cambia —se ac
 crear—, así que después de un recálculo ya no se puede saber cómo estaba antes. Mientras el corte era fijo eso
 daba igual; con el corte avanzando a lo largo del año, hay que poder decir «así cerró octubre» aunque el archivo
 de noviembre ya esté cargado. Eso es un cierre: una copia de los totales y de cada tercero con su estado y su
-revisión, guardada tal cual, que ya nadie recalcula. Se guarda al cerrar la conciliación y, más adelante, cuando
-el corte avance.
+revisión, guardada tal cual, que ya nadie recalcula. Se guarda al cerrar la conciliación y cuando el corte avanza.
 """
 from decimal import Decimal
 
@@ -34,6 +33,51 @@ def resumen_de(conciliacion, lineas):
         'andinasoft': _num(andina), 'contabilidad': _num(contable), 'diferencia': _num(contable - andina),
         'por_estado': por_estado,
     }
+
+
+def previa_de_avance(conciliacion, nuevo_corte, generado_en=None):
+    """Lo que va a pasar si el corte avanza, para poder decirlo antes de hacerlo.
+
+    `generado_en` es la fecha en que la contabilidad sacó el archivo nuevo: con ella se sabe qué saldos puestos a
+    mano van a caducar, con la misma regla que usa el motor.
+    """
+    from types import SimpleNamespace
+
+    from django.utils import timezone
+
+    from conciliacion_terceros import incluidos as incl
+
+    lineas = list(conciliacion.lineas.all())
+    releidos = list(conciliacion.recaudos_releidos.all())
+    futura = SimpleNamespace(generado_en=generado_en, cargado_en=timezone.now())
+    manuales = [(sm, incl.caduco(sm, futura)[0]) for sm in conciliacion.saldos_manuales.select_related('empresa')]
+    return {
+        'resumen': resumen_de(conciliacion, lineas),
+        'calculado_en': (conciliacion.resumen or {}).get('calculado_en', ''),
+        'alcanzados': [r for r in releidos if r.hasta <= nuevo_corte],
+        'adelante': [r for r in releidos if r.hasta > nuevo_corte],
+        'manuales_caducan': [sm for sm, caduca in manuales if caduca],
+        'manuales_mandan': [sm for sm, caduca in manuales if not caduca],
+    }
+
+
+def avanzar(conciliacion, nuevo_corte, usuario=None):
+    """Mueve la conciliación a un corte posterior y guarda antes la foto del que termina.
+
+    Lo recaudado hasta el corte nuevo ya lo trae la foto de Andinasoft, así que los recaudos que alguien releyó
+    «a hoy» y que el corte ya alcanzó sobran: dejarlos puestos congelaría un número viejo en lugar de lo que
+    dice Andinasoft al corte. Los que siguen por delante del corte se quedan, que para eso se pusieron.
+
+    Devuelve (cierre guardado, recaudos releídos que se quitaron).
+    """
+    anterior = conciliacion.fecha_corte
+    cierre = guardar(conciliacion, CierrePeriodo.MOTIVO_NUEVO_CORTE, usuario,
+                     nota=f'Al pasar el corte del {anterior:%d/%m/%Y} al {nuevo_corte:%d/%m/%Y}.')
+    alcanzados = list(conciliacion.recaudos_releidos.filter(hasta__lte=nuevo_corte))
+    conciliacion.recaudos_releidos.filter(pk__in=[r.pk for r in alcanzados]).delete()
+    conciliacion.fecha_corte = nuevo_corte
+    conciliacion.save(update_fields=['fecha_corte', 'updated_at'])
+    return cierre, alcanzados
 
 
 def guardar(conciliacion, motivo, usuario=None, nota=''):
