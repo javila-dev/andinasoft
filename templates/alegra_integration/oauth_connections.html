@@ -37,7 +37,7 @@
                 <span class="badge badge-secondary">Sin conectar</span>
               {% endif %}
             </td>
-            <td>{{ row.token.connected_by.get_full_name|default:row.token.connected_by.username|default:"—" }}</td>
+            <td>{% if row.token.connected_by %}{{ row.token.connected_by.get_full_name|default:row.token.connected_by.username }}{% else %}—{% endif %}</td>
             <td>{{ row.token.updated_at|default:"—" }}</td>
             <td class="text-right">
               <a class="btn btn-sm {% if row.token %}btn-outline-secondary{% else %}btn-primary{% endif %}"
