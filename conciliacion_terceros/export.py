@@ -77,7 +77,8 @@ def construir_libro_cierre(cierre):
     ws.append([])
     _header(ws, ['Archivo', 'Empresa', 'Corte del archivo', 'Generado', 'Cuentas'], [34, 32, 18, 18, 30])
     for a in cierre.archivos or []:
-        _row(ws, [a.get('archivo', ''), a.get('empresa_nombre', ''), a.get('corte', ''),
+        _row(ws, [a.get('archivo', '') + ('' if a.get('confirmada', True) else ' (sin confirmar)'),
+                  a.get('empresa_nombre', ''), a.get('corte', ''),
                   a.get('generado_en', ''), ', '.join(a.get('cuentas') or [])])
     # `_header` los deja puestos en cada llamada; en una hoja de varios bloques estorban.
     ws.freeze_panes = None

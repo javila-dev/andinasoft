@@ -9,6 +9,8 @@ revisión, guardada tal cual, que ya nadie recalcula. Se guarda al cerrar la con
 """
 from decimal import Decimal
 
+from django.db import transaction
+
 from conciliacion_terceros.models import CierrePeriodo, ConciliacionLinea
 
 
@@ -35,7 +37,7 @@ def resumen_de(conciliacion, lineas):
     }
 
 
-def previa_de_avance(conciliacion, nuevo_corte, generado_en=None):
+def previa_de_avance(conciliacion, nuevo_corte, generado_en=None, empresa_id=None):
     """Lo que va a pasar si el corte avanza, para poder decirlo antes de hacerlo.
 
     `generado_en` es la fecha en que la contabilidad sacó el archivo nuevo: con ella se sabe qué saldos puestos a
@@ -50,7 +52,10 @@ def previa_de_avance(conciliacion, nuevo_corte, generado_en=None):
     lineas = list(conciliacion.lineas.all())
     releidos = list(conciliacion.recaudos_releidos.all())
     futura = SimpleNamespace(generado_en=generado_en, cargado_en=timezone.now())
-    manuales = [(sm, incl.caduco(sm, futura)[0]) for sm in conciliacion.saldos_manuales.select_related('empresa')]
+    suyos = conciliacion.saldos_manuales.select_related('empresa')
+    if empresa_id:
+        suyos = suyos.filter(empresa_id=empresa_id)  # el archivo que llega es de una empresa: los demás no le tocan
+    manuales = [(sm, incl.caduco(sm, futura)[0]) for sm in suyos]
     return {
         'resumen': resumen_de(conciliacion, lineas),
         'calculado_en': (conciliacion.resumen or {}).get('calculado_en', ''),
@@ -71,12 +76,17 @@ def avanzar(conciliacion, nuevo_corte, usuario=None):
     Devuelve (cierre guardado, recaudos releídos que se quitaron).
     """
     anterior = conciliacion.fecha_corte
-    cierre = guardar(conciliacion, CierrePeriodo.MOTIVO_NUEVO_CORTE, usuario,
-                     nota=f'Al pasar el corte del {anterior:%d/%m/%Y} al {nuevo_corte:%d/%m/%Y}.')
-    alcanzados = list(conciliacion.recaudos_releidos.filter(hasta__lte=nuevo_corte))
-    conciliacion.recaudos_releidos.filter(pk__in=[r.pk for r in alcanzados]).delete()
-    conciliacion.fecha_corte = nuevo_corte
-    conciliacion.save(update_fields=['fecha_corte', 'updated_at'])
+    if nuevo_corte <= anterior:
+        # Nadie debería llamar aquí con un corte que no adelanta: retroceder volvería a contar lo ya enviado.
+        raise ValueError(f'El corte solo avanza: {nuevo_corte:%d/%m/%Y} no es posterior a {anterior:%d/%m/%Y}.')
+    # Entero o nada: a media faena quedaría una conciliación al corte nuevo con la foto o los releídos a medias.
+    with transaction.atomic():
+        cierre = guardar(conciliacion, CierrePeriodo.MOTIVO_NUEVO_CORTE, usuario,
+                         nota=f'Al pasar el corte del {anterior:%d/%m/%Y} al {nuevo_corte:%d/%m/%Y}.')
+        alcanzados = list(conciliacion.recaudos_releidos.filter(hasta__lte=nuevo_corte))
+        conciliacion.recaudos_releidos.filter(pk__in=[r.pk for r in alcanzados]).delete()
+        conciliacion.fecha_corte = nuevo_corte
+        conciliacion.save(update_fields=['fecha_corte', 'updated_at'])
     return cierre, alcanzados
 
 
@@ -95,12 +105,14 @@ def guardar(conciliacion, motivo, usuario=None, nota=''):
         'justificado': _num(l.justificado_valor) if l.justificado_valor is not None else '',
         'revisado_por': l.revisado_por.get_username() if l.revisado_por_id else '',
     } for l in lineas]
+    # Van todos los archivos, confirmados o no: si el corte avanza con uno a medio confirmar, el cierre se
+    # quedaba sin decir de dónde salió.
     archivos = [{
         'empresa': f.empresa_id, 'empresa_nombre': f.empresa.nombre, 'archivo': f.archivo_nombre,
         'corte': f.fecha_corte_archivo.isoformat() if f.fecha_corte_archivo else '',
         'generado_en': f.generado_en.isoformat() if f.generado_en else '',
-        'cuentas': list(f.cuentas_usadas or []),
-    } for f in conciliacion.fuentes.select_related('empresa') if f.confirmada]
+        'cuentas': list(f.cuentas_usadas or []), 'confirmada': f.confirmada,
+    } for f in conciliacion.fuentes.select_related('empresa')]
     conciliacion.cierres.filter(fecha_corte=conciliacion.fecha_corte).delete()
     return CierrePeriodo.objects.create(
         conciliacion=conciliacion, fecha_corte=conciliacion.fecha_corte, motivo=motivo,

@@ -13,6 +13,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -194,6 +195,11 @@ def fuente_agregar(request, pk):
         if conc.fuentes.exclude(empresa=emp).exists():
             return rechazar('Esta conciliación tiene archivos de varias empresas y todos van al mismo corte. Para '
                             'mover el corte, la conciliación tiene que ser de una sola empresa.')
+        # Si ya había un archivo esperando confirmación y se carga otro, el primero no lo va a reclamar nadie.
+        suelto = (request.session.get('corte_pendiente') or {}).get('archivo')
+        if suelto and suelto != path and os.path.exists(suelto) \
+                and not FuenteConciliacion.objects.filter(archivo=suelto).exists():
+            os.remove(suelto)
         # Mover el corte cambia el dato del que cuelga todo: se dice antes qué va a pasar y lo confirma quien carga.
         request.session['corte_pendiente'] = {
             'conciliacion': conc.pk, 'empresa': emp.pk, 'formato': formato, 'archivo': path, 'nombre': f.name,
@@ -246,32 +252,52 @@ def corte_avanzar(request, pk):
     nuevo = datetime.date.fromisoformat(pendiente['corte'])
     generado = datetime.date.fromisoformat(pendiente['generado_en']) if pendiente['generado_en'] else None
     emp = get_object_or_404(empresas, pk=pendiente['empresa'])
+    if nuevo <= conc.fecha_corte:
+        # Mientras este archivo esperaba, la conciliación se movió: ya no la adelanta, y aplicarlo la haría
+        # retroceder, que es justo lo que no puede pasar.
+        request.session.pop('corte_pendiente', None)
+        if os.path.exists(pendiente['archivo']):
+            os.remove(pendiente['archivo'])
+        messages.error(request, f'La conciliación ya va al {conc.fecha_corte:%d/%m/%Y} y el archivo que estaba '
+                                f'esperando es al {nuevo:%d/%m/%Y}: ya no la adelanta. Si todavía hace falta, '
+                                f'vuelve a cargarlo.')
+        return redirect('conciliacion-terceros-detalle', pk=pk)
 
     if request.method == 'POST':
-        request.session.pop('corte_pendiente', None)
         if conc.estado == Conciliacion.ESTADO_CERRADA:
+            request.session.pop('corte_pendiente', None)
             os.remove(pendiente['archivo'])
             messages.error(request, 'La conciliación está cerrada: reábrela si hay que mover el corte.')
             return redirect('conciliacion-terceros-detalle', pk=pk)
         if request.POST.get('accion') != 'mover':
+            request.session.pop('corte_pendiente', None)
             os.remove(pendiente['archivo'])
             messages.info(request, f'Archivo descartado. El corte sigue al {conc.fecha_corte:%d/%m/%Y}.')
             return redirect('conciliacion-terceros-detalle', pk=pk)
+        if (request.POST.get('corte') or '') != pendiente['corte']:
+            # Lo que se confirmó no es lo que hay esperando: entre medias se cargó otro archivo, quizá en otra
+            # pestaña. Se vuelve a enseñar lo que pasaría ahora en vez de mover el corte a algo que nadie ha visto.
+            messages.warning(request, f'Mientras mirabas esa pantalla se cargó otro archivo. Esto es lo que haría '
+                                      f'ahora, al {nuevo:%d/%m/%Y}: míralo y confirma.')
+            return redirect('conciliacion-terceros-corte', pk=pk)
+        request.session.pop('corte_pendiente', None)
         antes = conc.fecha_corte
-        cierre, quitados = cierres.avanzar(conc, nuevo, request.user)
-        fuente = _guardar_fuente(conc, emp, pendiente['formato'], pendiente['archivo'], pendiente['nombre'],
-                                 nuevo, generado, request.user, comparar=False)
+        with transaction.atomic():
+            cierre, quitados = cierres.avanzar(conc, nuevo, request.user)
+            fuente = _guardar_fuente(conc, emp, pendiente['formato'], pendiente['archivo'], pendiente['nombre'],
+                                     nuevo, generado, request.user, comparar=False)
         t = cierre.totales
         logger.info('Conciliación %s: %s movió el corte del %s al %s', conc.pk, request.user, antes, nuevo)
+        foto = (f'{t["terceros"]} tercero(s), {t["pct"]}% conciliado' if t['terceros']
+                else 'sin líneas calculadas todavía, así que la foto queda vacía')
         messages.success(request, f'El corte pasó del {antes:%d/%m/%Y} al {nuevo:%d/%m/%Y}. Quedó guardado cómo '
-                                  f'estaba al {antes:%d/%m/%Y}: {t["terceros"]} tercero(s), {t["pct"]}% conciliado, '
-                                  f'y se baja en Excel desde la ficha.')
+                                  f'estaba al {antes:%d/%m/%Y}: {foto}. Se baja en Excel desde la ficha.')
         if quitados:
             messages.info(request, f'Se quitaron {len(quitados)} recaudo(s) releído(s) a mano que el corte nuevo ya '
                                    f'alcanza: lo que Andinasoft dice al {nuevo:%d/%m/%Y} ya los incluye.')
         return redirect('conciliacion-terceros-cuentas', pk=conc.pk, fuente_id=fuente.pk)
 
-    previa = cierres.previa_de_avance(conc, nuevo, generado)
+    previa = cierres.previa_de_avance(conc, nuevo, generado, emp.pk)
     return render(request, 'conciliacion_terceros/corte.html', dict(
         previa, conciliacion=conc, empresa=emp, nuevo_corte=nuevo, generado_en=generado,
         archivo_nombre=pendiente['nombre'],
@@ -324,9 +350,8 @@ def fuente_cuentas(request, pk, fuente_id):
             caducados = manuales.count() - len(mandan)
             if mandan:
                 messages.warning(request, f'{fuente.empresa.nombre} tiene {len(mandan)} saldo(s) puesto(s) a mano, que '
-                                          'siguen mandando sobre este archivo porque se pusieron después de que la '
-                                          'contabilidad lo generara. Revísalos en «Saldos puestos a mano» y quita los '
-                                          'que el archivo nuevo ya traiga.')
+                                          'siguen mandando sobre este archivo. Revísalos en «Saldos puestos a mano» y '
+                                          'quita los que el archivo nuevo ya traiga.')
             if caducados:
                 messages.info(request, f'{caducados} saldo(s) puesto(s) a mano de {fuente.empresa.nombre} caducaron: '
                                        'este archivo es más nuevo, así que manda él. Se siguen viendo, marcados.')
@@ -358,7 +383,10 @@ def fuente_cuentas(request, pk, fuente_id):
             m['marcado'] = m['id'] in (ya[0] if m['tipo'] == 'ajuste' else ya[1])
     else:
         for m in movimientos:
-            m['marcado'] = m['sugerido']
+            # Sin fecha de generación y sin archivo anterior no hay con qué decidir, solo la suposición de
+            # que lo cargado después ya lo trae. Eso no viene marcado: callarse un movimiento que el archivo no
+            # trae no se nota, y contarlo dos veces sí.
+            m['marcado'] = m['sugerido'] and (m.get('seguro') or m.get('verificacion') in ('si', 'no'))
     return render(request, 'conciliacion_terceros/cuentas.html', {
         'conciliacion': conc, 'fuente': fuente, 'filas': filas, 'movimientos': movimientos,
         # Lo que se decidió solo (por las fechas o por los saldos) se muestra resuelto; solo lo demás pide atención.

@@ -64,8 +64,8 @@
     {% endif %}
     {% if manuales_mandan %}
     <p class="small mb-0">
-      {{ manuales_mandan|length }} sigue(n) mandando, porque se escribieron después de que la contabilidad generara
-      este archivo. Si el archivo ya los trae, quítalos para no contarlos dos veces.
+      {{ manuales_mandan|length }} sigue(n) mandando sobre este archivo. Si el archivo ya los trae, quítalos en la
+      ficha para no contarlos dos veces.
       <span class="d-block mt-1">{% for s in manuales_mandan %}<span class="ct-chip num">{{ s.identificacion }} · {{ s.cuenta }} · ${{ s.saldo|floatformat:0|intcomma }}</span>{% endfor %}</span>
     </p>
     {% endif %}
@@ -101,6 +101,8 @@
 
   <form method="post" class="mt-4">
     {% csrf_token %}
+    {# Lo que se confirma es este corte: si entre medias se carga otro archivo, el POST no aplica lo que nadie vio. #}
+    <input type="hidden" name="corte" value="{{ nuevo_corte|date:'Y-m-d' }}">
     <button type="submit" name="accion" value="mover" class="btn btn-primary">
       <i class="fas fa-forward mr-1" aria-hidden="true"></i>Mover el corte al {{ nuevo_corte|date:"d/m/Y" }}
     </button>
