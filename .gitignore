@@ -46,3 +46,13 @@ README/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Herramientas locales: indices de codigo y lo que generan (se rehacen solos).
+# .cursor/rules/ queda fuera a proposito: ahi van las reglas que si son del proyecto.
+.codegraph/
+.impeccable/
+.cursor/mcp.json
+.cursor/rules/codegraph.mdc
+
+# Borradores y pruebas sueltas
+tmp/
