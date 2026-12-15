@@ -145,6 +145,10 @@ def fuente_agregar(request, pk):
         messages.error(request, 'La conciliación está cerrada.')
         return redirect('conciliacion-terceros-detalle', pk=pk)
     emp = get_object_or_404(empresas, pk=request.POST.get('empresa'))
+    if conc.empresa_id and emp.pk != conc.empresa_id:
+        messages.error(request, f'Esta conciliación es de {conc.empresa.nombre}: su archivo de saldos solo puede '
+                                f'ser de esa empresa. El de {emp.nombre} va en la conciliación de {emp.nombre}.')
+        return redirect('conciliacion-terceros-detalle', pk=pk)
     formato = request.POST.get('formato')
     if formato not in dict(FuenteConciliacion.FORMATO_CHOICES):
         messages.error(request, 'Selecciona el formato del archivo.')
@@ -429,7 +433,7 @@ def _linea_json(l, ajustes=None, correcciones=None, facturas=None, equivs=None, 
 @require_http_methods(['GET'])
 def detalle(request, pk):
     _guard(request)
-    conc = get_object_or_404(Conciliacion, pk=pk)
+    conc = get_object_or_404(Conciliacion.objects.select_related('empresa'), pk=pk)
     fuentes = list(conc.fuentes.select_related('empresa', 'created_by'))
     lineas = list(conc.lineas.select_related('revisado_por'))
     ajustes = _ajustes_por_tercero(conc)
@@ -453,7 +457,7 @@ def detalle(request, pk):
         'manuales_pendientes': sum(1 for a in manuales if a['journal_estado'] == AjusteConciliacion.JOURNAL_PENDIENTE),
         'hoy': timezone.localdate().isoformat(),
         'fuentes': fuentes,
-        'empresas_fuente': empresas.objects.order_by('nombre'),
+        'empresas_fuente': [conc.empresa] if conc.empresa_id else list(empresas.objects.order_by('nombre')),
         'formatos': FuenteConciliacion.FORMATO_CHOICES,
         'resumen': resumen,
         'total_andina': andina,
