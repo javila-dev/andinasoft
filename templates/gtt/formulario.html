@@ -1,0 +1,303 @@
+{% extends 'base.html' %}
+{% load l10n %}
+{% block title %}{% if gtt %}Editar GTT #{{ gtt.pk }}{% else %}Nuevo GTT{% endif %} {{ proyecto }}{% endblock %}
+{% block style %}{% include 'gtt/_estilos.html' %}
+<style>
+  .gtt-paso { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: #2f8a6f; font-weight: 600; }
+  .gtt-fila { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid #eef1f0; flex-wrap: wrap; }
+  .gtt-fila .gtt-persona { flex: 1 1 240px; min-width: 0; }
+  .gtt-fila .gtt-nombre { font-weight: 600; line-height: 1.2; }
+  .gtt-fila .gtt-valor-input { width: 150px; text-align: right; font-variant-numeric: tabular-nums; }
+  .gtt-fila .gtt-motivo { flex: 1 1 100%; display: none; }
+  .gtt-fila.gtt-no-paga { background: #fafbfb; }
+  .gtt-fila.gtt-no-paga .gtt-nombre { color: #6c757d; }
+  .gtt-fila.gtt-no-paga .gtt-motivo { display: block; }
+  .gtt-fila.gtt-no-paga .gtt-valor-input { visibility: hidden; }
+  .gtt-quitar { color: #adb5bd; }
+  .gtt-quitar:hover { color: #d9534f; }
+  .gtt-busqueda { position: relative; }
+  .gtt-resultados { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; background: #fff; border: 1px solid #e3e8e6;
+                    border-radius: 0 0 8px 8px; box-shadow: 0 6px 16px rgba(0,0,0,.08); max-height: 280px; overflow-y: auto; display: none; }
+  .gtt-resultados button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 12px; }
+  .gtt-resultados button:hover, .gtt-resultados button:focus { background: #f1f9f6; outline: none; }
+  .gtt-barra { position: sticky; bottom: 0; z-index: 10; background: #fff; border: 1px solid #e3e8e6; border-radius: 10px;
+               box-shadow: 0 -4px 14px rgba(0,0,0,.05); padding: 10px 16px; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+  .gtt-barra .gtt-valor { font-weight: 600; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 gtt-wrap">
+  <a href="/comercial/gtt/{{ proyecto }}" class="small text-muted"><i class="fas fa-arrow-left mr-1"></i>GTT · {{ proyecto }}</a>
+  <h4 class="mt-1 mb-0">{% if gtt %}Editar GTT #{{ gtt.pk }}{% else %}Nuevo GTT{% endif %}</h4>
+  <div class="gtt-sub">Al guardar queda pendiente de verificación.</div>
+
+  {% for m in messages %}
+  <div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %} mt-3 mb-0" role="alert">{{ m }}</div>
+  {% endfor %}
+
+  {% if gtt and gtt.estado == 'Devuelto' %}
+  <div class="alert alert-warning mt-3 mb-0">
+    <i class="fas fa-undo-alt mr-1"></i>
+    <strong>{{ gtt.devuelto_por.get_full_name|default:gtt.devuelto_por.username }}</strong> lo devolvió:
+    “{{ gtt.motivo_devolucion }}”
+  </div>
+  {% endif %}
+
+  <form method="post" id="form-gtt" autocomplete="off">{% csrf_token %}
+    <div class="gtt-card mt-3 p-3">
+      <div class="gtt-paso mb-2">1 · Semana</div>
+      <div class="form-row">
+        <div class="col-sm-4 col-md-3">
+          <label for="desde" class="small mb-1">Desde</label>
+          <input type="date" class="form-control" name="desde" id="desde" value="{{ desde }}" required>
+        </div>
+        <div class="col-sm-4 col-md-3">
+          <label for="hasta" class="small mb-1">Hasta</label>
+          <input type="date" class="form-control" name="hasta" id="hasta" value="{{ hasta }}" required>
+        </div>
+      </div>
+      <div id="aviso-fechas" class="small mt-2"></div>
+    </div>
+
+    <div class="gtt-card mt-3">
+      <div class="p-3">
+        <div class="gtt-paso mb-1">2 · Asesores</div>
+        <div class="small text-muted mb-2">
+          {% if gtt %}Los asesores de este GTT.{% else %}Cargamos a quienes estaban en el último GTT de {{ proyecto }}.{% endif %}
+          Apaga <em>Pagar</em> para no pagarle a alguien esta semana, o quítalo con la <i class="fas fa-times"></i> si ya no trabaja en este proyecto.
+        </div>
+        <div class="gtt-busqueda">
+          <div class="input-group">
+            <div class="input-group-prepend"><span class="input-group-text bg-white"><i class="fas fa-search text-muted"></i></span></div>
+            <input type="text" id="buscar" class="form-control" placeholder="Agregar asesor externo por nombre o cédula (de cualquier proyecto)">
+          </div>
+          <div class="gtt-resultados" id="resultados"></div>
+        </div>
+      </div>
+
+      <div id="filas">
+        {% for f in filas %}
+        {% with a=f.asesor %}
+        <div class="gtt-fila{% if not f.pagar %} gtt-no-paga{% endif %}" data-cedula="{{ a.pk }}">
+          <input type="hidden" name="cedula" value="{{ a.pk }}">
+          <input type="hidden" name="pagar-{{ a.pk }}" value="{% if f.pagar %}1{% else %}0{% endif %}" class="gtt-pagar-val">
+          <div class="gtt-persona">
+            <div class="gtt-nombre">{{ a.nombre|upper }}</div>
+            <small class="text-muted">{{ a.pk }}{% if a.equipo and a.equipo|lower != proyecto|lower %} · equipo {{ a.equipo }}{% endif %}</small>
+            {% if f.antes_excluido %}<span class="gtt-chip gtt-alerta ml-1">No se le pagó en el GTT anterior</span>{% endif %}
+          </div>
+          <div class="custom-control custom-switch">
+            <input type="checkbox" class="custom-control-input gtt-pagar" id="pagar-{{ a.pk }}"{% if f.pagar %} checked{% endif %}>
+            <label class="custom-control-label" for="pagar-{{ a.pk }}">Pagar</label>
+          </div>
+          <input type="number" min="0" step="1" class="form-control gtt-valor-input" name="valor-{{ a.pk }}" value="{{ f.valor|unlocalize }}" aria-label="Valor a pagar">
+          <button type="button" class="btn btn-link gtt-quitar px-1" title="Quitar de la planilla"><i class="fas fa-times"></i></button>
+          <input type="text" class="form-control form-control-sm gtt-motivo" name="motivo-{{ a.pk }}" maxlength="255"
+                 value="{{ f.motivo }}" placeholder="¿Por qué no se le paga? (opcional)">
+        </div>
+        {% endwith %}
+        {% endfor %}
+      </div>
+      <div id="sin-filas" class="gtt-vacio"{% if filas %} style="display:none"{% endif %}>
+        <i class="fas fa-user-plus"></i>Busca y agrega a los asesores de esta semana.
+      </div>
+    </div>
+
+    <div class="gtt-barra mt-3">
+      <div>
+        <div class="gtt-valor" id="total">$0</div>
+        <small class="text-muted" id="resumen"></small>
+      </div>
+      <div class="ml-auto">
+        <a href="/comercial/gtt/{{ proyecto }}" class="btn btn-link text-muted">Cancelar</a>
+        <button type="submit" class="btn btn-primary" id="guardar"><i class="fas fa-save mr-1"></i>{% if gtt %}Guardar cambios{% else %}Registrar GTT{% endif %}</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<template id="plantilla-fila">
+  <div class="gtt-fila" data-cedula="">
+    <input type="hidden" name="cedula" value="">
+    <input type="hidden" value="1" class="gtt-pagar-val">
+    <div class="gtt-persona">
+      <div class="gtt-nombre"></div>
+      <small class="text-muted gtt-info"></small>
+      <span class="gtt-chip ml-1">Agregado</span>
+    </div>
+    <div class="custom-control custom-switch">
+      <input type="checkbox" class="custom-control-input gtt-pagar" checked>
+      <label class="custom-control-label">Pagar</label>
+    </div>
+    <input type="number" min="0" step="1" class="form-control gtt-valor-input" aria-label="Valor a pagar">
+    <button type="button" class="btn btn-link gtt-quitar px-1" title="Quitar de la planilla"><i class="fas fa-times"></i></button>
+    <input type="text" class="form-control form-control-sm gtt-motivo" maxlength="255" placeholder="¿Por qué no se le paga? (opcional)">
+  </div>
+</template>
+{% endblock %}
+
+{% block jsbottom %}
+<script>
+(function () {
+  var PROYECTO = "{{ proyecto|escapejs }}";
+  var EXCLUIR = "{% if gtt %}{{ gtt.pk }}{% endif %}";
+  var filas = document.getElementById('filas');
+  var formato = new Intl.NumberFormat('es-CO');
+
+  function recalcular() {
+    var total = 0, pagados = 0, sinPago = 0;
+    filas.querySelectorAll('.gtt-fila').forEach(function (f) {
+      if (f.querySelector('.gtt-pagar').checked) {
+        pagados++;
+        total += parseInt(f.querySelector('.gtt-valor-input').value || '0', 10) || 0;
+      } else {
+        sinPago++;
+      }
+    });
+    document.getElementById('total').textContent = '$' + formato.format(total);
+    var txt = pagados + (pagados === 1 ? ' asesor' : ' asesores');
+    if (sinPago) txt += ' · ' + sinPago + ' sin pago';
+    document.getElementById('resumen').textContent = txt;
+    document.getElementById('sin-filas').style.display = filas.children.length ? 'none' : '';
+  }
+
+  filas.addEventListener('change', function (e) {
+    if (e.target.classList.contains('gtt-pagar')) {
+      var fila = e.target.closest('.gtt-fila');
+      fila.classList.toggle('gtt-no-paga', !e.target.checked);
+      fila.querySelector('.gtt-pagar-val').value = e.target.checked ? '1' : '0';
+      if (!e.target.checked) fila.querySelector('.gtt-motivo').focus();
+    }
+    recalcular();
+  });
+  filas.addEventListener('input', function (e) {
+    if (e.target.classList.contains('gtt-valor-input')) recalcular();
+  });
+  filas.addEventListener('click', function (e) {
+    var btn = e.target.closest('.gtt-quitar');
+    if (!btn) return;
+    btn.closest('.gtt-fila').remove();
+    recalcular();
+  });
+
+  // ---- agregar asesor
+  var buscar = document.getElementById('buscar');
+  var resultados = document.getElementById('resultados');
+  var temporizador = null;
+
+  function agregar(a) {
+    if (filas.querySelector('.gtt-fila[data-cedula="' + CSS.escape(a.cedula) + '"]')) return;
+    var nodo = document.getElementById('plantilla-fila').content.firstElementChild.cloneNode(true);
+    nodo.dataset.cedula = a.cedula;
+    nodo.querySelector('[name=cedula]').value = a.cedula;
+    nodo.querySelector('.gtt-pagar-val').name = 'pagar-' + a.cedula;
+    var check = nodo.querySelector('.gtt-pagar');
+    check.id = 'pagar-' + a.cedula;
+    nodo.querySelector('.custom-control-label').htmlFor = check.id;
+    var valor = nodo.querySelector('.gtt-valor-input');
+    valor.name = 'valor-' + a.cedula;
+    valor.value = a.valor;
+    nodo.querySelector('.gtt-motivo').name = 'motivo-' + a.cedula;
+    nodo.querySelector('.gtt-nombre').textContent = a.nombre;
+    var info = a.cedula;
+    if (a.equipo && a.equipo.toLowerCase() !== PROYECTO.toLowerCase()) info += ' · equipo ' + a.equipo;
+    nodo.querySelector('.gtt-info').textContent = info;
+    filas.appendChild(nodo);
+    recalcular();
+    valor.focus();
+    valor.select();
+  }
+
+  function pintarResultados(lista) {
+    resultados.innerHTML = '';
+    if (!lista.length) {
+      resultados.innerHTML = '<div class="px-3 py-2 small text-muted">No hay asesores externos activos con ese nombre o cédula.</div>';
+    }
+    lista.forEach(function (a) {
+      var ya = !!filas.querySelector('.gtt-fila[data-cedula="' + CSS.escape(a.cedula) + '"]');
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.disabled = ya;
+      var nombre = document.createElement('div');
+      nombre.textContent = a.nombre;
+      nombre.className = ya ? 'text-muted' : 'font-weight-bold';
+      var detalle = document.createElement('small');
+      detalle.className = 'text-muted';
+      detalle.textContent = a.cedula + (a.equipo ? ' · equipo ' + a.equipo : '') + (ya ? ' · ya está en la planilla' : ' · $' + formato.format(a.valor));
+      b.appendChild(nombre);
+      b.appendChild(detalle);
+      b.addEventListener('click', function () {
+        agregar(a);
+        buscar.value = '';
+        resultados.style.display = 'none';
+      });
+      resultados.appendChild(b);
+    });
+    resultados.style.display = 'block';
+  }
+
+  buscar.addEventListener('input', function () {
+    clearTimeout(temporizador);
+    var q = buscar.value.trim();
+    if (q.length < 2) { resultados.style.display = 'none'; return; }
+    temporizador = setTimeout(function () {
+      fetch('/comercial/gtt/' + encodeURIComponent(PROYECTO) + '/asesores?q=' + encodeURIComponent(q), {credentials: 'same-origin'})
+        .then(function (r) { return r.json(); })
+        .then(function (r) { if (buscar.value.trim() === q) pintarResultados(r.data || []); });
+    }, 250);
+  });
+  buscar.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {  // Enter no debe enviar el formulario
+      e.preventDefault();
+      var primero = resultados.querySelector('button:not([disabled])');
+      if (primero && resultados.style.display === 'block') primero.click();
+    } else if (e.key === 'Escape') {
+      resultados.style.display = 'none';
+    }
+  });
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('.gtt-busqueda')) resultados.style.display = 'none';
+  });
+
+  // ---- fechas
+  var desde = document.getElementById('desde');
+  var hasta = document.getElementById('hasta');
+  var aviso = document.getElementById('aviso-fechas');
+  function revisarFechas() {
+    aviso.innerHTML = '';
+    if (!desde.value || !hasta.value) return;
+    if (desde.value > hasta.value) {
+      aviso.innerHTML = '<span class="text-danger"><i class="fas fa-exclamation-circle mr-1"></i>La fecha "desde" no puede ser posterior a "hasta".</span>';
+      return;
+    }
+    var url = '/comercial/gtt/' + encodeURIComponent(PROYECTO) + '/traslapes?desde=' + desde.value + '&hasta=' + hasta.value + '&excluir=' + EXCLUIR;
+    fetch(url, {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (r) {
+      if (!r.data || !r.data.length) return;
+      var partes = r.data.map(function (g) { return '#' + g.pk + ' (' + g.desde + ' – ' + g.hasta + ', ' + g.estado.toLowerCase() + ')'; });
+      var span = document.createElement('span');
+      span.style.color = '#8a5300';
+      span.innerHTML = '<i class="fas fa-exclamation-triangle mr-1"></i>';
+      span.appendChild(document.createTextNode('Estas fechas se cruzan con ' + partes.join(', ') + '. Revisa que no estés pagando la misma semana dos veces.'));
+      aviso.appendChild(span);
+    });
+  }
+  desde.addEventListener('change', revisarFechas);
+  hasta.addEventListener('change', revisarFechas);
+
+  // ---- enviar
+  var enviando = false;
+  document.getElementById('form-gtt').addEventListener('submit', function (e) {
+    if (!filas.children.length) { e.preventDefault(); alert('Agrega al menos un asesor.'); return; }
+    if (!filas.querySelector('.gtt-pagar:checked')) { e.preventDefault(); alert('Nadie está marcado para pagar.'); return; }
+    if (desde.value > hasta.value) { e.preventDefault(); desde.focus(); return; }
+    if (enviando) { e.preventDefault(); return; }
+    enviando = true;
+    document.getElementById('guardar').disabled = true;
+  });
+
+  recalcular();
+  revisarFechas();
+})();
+</script>
+{% endblock %}

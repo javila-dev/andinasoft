@@ -935,68 +935,7 @@ def lista_asesores_general(request,proyecto):
     }
     return render(request,'listado_asesores.html',context)
 
-@group_perm_required(('andinasoft.view_gtt',),raise_exception=True)
-def lista_gtt(request,proyecto):
-    if request.method == 'GET':
-        if request.is_ajax():
-            item_gtt = request.GET.get('id_gtt')
-            obj_gtt = Detalle_gtt.objects.filter(gtt=item_gtt)
-            data_gtt = []
-            for gtt in obj_gtt:
-                asesor = gtt.asesor.nombre
-                valor = gtt.valor 
-                data_gtt.append({'asesor':asesor,'valor':valor})
-            return JsonResponse({'data':data_gtt})
-    if request.method == 'POST':
-        if request.POST.get('btnAprobar'):
-            check_perms(request,('andinasoft.change_gtt',))
-            item_gtt = request.POST.get('gtt_aprobar')
-            obj_gtt=Gtt.objects.get(pk=item_gtt,proyecto=proyecto)
-            obj_gtt.estado='Aprobado'
-            obj_gtt.usuario_aprueba=str(request.user)
-            obj_gtt.save()
-        
-    obj_gtt = Gtt.objects.filter(proyecto=proyecto).annotate(valor=Sum('detalle_gtt__valor'))
-    context= {
-        'gtts':obj_gtt,
-        'proyecto':proyecto,
-    }
-    return render(request,'lista_gtt.html',context)
-
-@group_perm_required(('andinasoft.add_gtt',),raise_exception=True)
-def nuevo_gtt(request,proyecto):
-    asesores_activos=asesores.objects.filter(equipo=proyecto,estado='Activo',tipo_asesor="Externo")
-    valor_inicial=112500
-    context = {
-        'asesores':asesores_activos,
-        'valor_inicial':valor_inicial,
-    }
-    if request.method == 'POST':
-        desde = request.POST.get('dia_desde')
-        hasta = request.POST.get('dia_hasta')
-        list_asesores = request.POST.getlist('cedula')
-        list_valores = request.POST.getlist('valor')
-        
-        Gtt.objects.create(proyecto=proyecto,estado='Pendiente',fecha_desde=desde,fecha_hasta=hasta,usuario_crea=str(request.user))
-        obj_gtt = Gtt.objects.last()
-        for i in range(0,len(list_asesores)):
-            asesor=asesores.objects.get(pk=list_asesores[i])
-            valor=int(list_valores[i].replace('.',''))
-            if valor > 0:
-                Detalle_gtt.objects.create(valor=valor,gtt=obj_gtt,asesor=asesor)
-        
-        return HttpResponseRedirect('/comercial/gtt/'+proyecto)            
-        
-    return render(request,'nuevo_gtt.html',context)
-
-def printGtt(request,proyecto,gtt):
-    obj_gtt = Gtt.objects.get(pk=gtt)
-    detalle_gtt = Detalle_gtt.objects.filter(gtt=gtt)
-    ruta=settings.DIR_EXPORT+f'GTT_{proyecto}_{gtt}.pdf'
-    pdf = GenerarPDF()
-    pdf.gtt(ruta=ruta,proyecto=proyecto,desde=obj_gtt.fecha_desde,hasta=obj_gtt.fecha_hasta,contenido=detalle_gtt,
-            crea=obj_gtt.usuario_crea,aprueba=obj_gtt.usuario_aprueba)
-    return FileResponse(open(ruta,'rb'),as_attachment=True,filename=f'GTT_{proyecto}_{gtt}.pdf')
+# GTT: ver andinasoft/gtt_views.py y andinasoft/gtt_service.py
 
 def simulador(request):
     context = {

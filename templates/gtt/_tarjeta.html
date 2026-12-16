@@ -1,0 +1,109 @@
+{% load humanize %}
+<div class="gtt-card" id="gtt-{{ g.pk }}">
+  <div class="gtt-head">
+    <div>
+      <div class="gtt-titulo">
+        <span class="gtt-num">#{{ g.pk }}</span>
+        Semana del {{ g.fecha_desde|date:"j M" }} al {{ g.fecha_hasta|date:"j M Y" }}
+        <span class="badge badge-{{ g.color_estado }} ml-1">{{ g.estado }}</span>
+      </div>
+      <div class="gtt-meta">
+        <span>Registró {% if g.creado_por %}{{ g.creado_por.get_full_name|default:g.creado_por.username }}{% else %}{{ g.usuario_crea|default:"—" }}{% endif %}{% if g.creado_en %} el {{ g.creado_en|date:"j M, g:i a" }}{% endif %}</span>
+        {% if g.verificado_por %}<span>Verificó {{ g.verificado_por.get_full_name|default:g.verificado_por.username }}{% if g.verificado_en %} el {{ g.verificado_en|date:"j M, g:i a" }}{% endif %}</span>{% endif %}
+        {% if g.estado == 'Cerrado' %}<span>Se cerró sin aprobar al estrenar el flujo nuevo; no va a tesorería</span>{% endif %}
+        {% if g.estado == 'Aprobado' %}<span>Aprobó {% if g.aprobado_por %}{{ g.aprobado_por.get_full_name|default:g.aprobado_por.username }}{% else %}{{ g.usuario_aprueba|default:"—" }}{% endif %}{% if g.aprobado_en %} el {{ g.aprobado_en|date:"j M, g:i a" }}{% endif %}</span>{% endif %}
+      </div>
+    </div>
+    <div class="gtt-total">
+      <div class="gtt-valor">${{ g.total|default:0|intcomma }}</div>
+      <small>{{ g.n_pagados }} asesor{{ g.n_pagados|pluralize:"es" }}{% if g.n_excluidos %} · {{ g.n_excluidos }} sin pago{% endif %}</small>
+    </div>
+  </div>
+
+  {% if g.motivo_devolucion and g.devuelto_por %}
+  <div class="gtt-devuelto">
+    <i class="fas fa-undo-alt mr-1 text-danger"></i>
+    {% if g.estado == 'Devuelto' %}Devuelto{% else %}Se devolvió antes{% endif %}
+    por <strong>{{ g.devuelto_por.get_full_name|default:g.devuelto_por.username }}</strong>{% if g.devuelto_en %} el {{ g.devuelto_en|date:"j M, g:i a" }}{% endif %}:
+    “{{ g.motivo_devolucion }}”
+  </div>
+  {% endif %}
+
+  <div class="collapse gtt-detalle{% if abierto %} show{% endif %}" id="detalle-{{ g.pk }}">
+    {% if g.lineas %}
+    <table class="table table-sm">
+      <tbody>
+        {% for l in g.lineas %}
+        {% if l.pagar and l.valor > 0 %}
+        <tr>
+          <td>{{ l.asesor.nombre|upper }} <span class="text-muted small ml-1">{{ l.asesor.pk }}</span></td>
+          <td class="gtt-num-col">${{ l.valor|intcomma }}</td>
+        </tr>
+        {% else %}
+        <tr class="gtt-excluido">
+          <td>{{ l.asesor.nombre|upper }} <span class="small ml-1">{{ l.asesor.pk }}</span>
+            <span class="gtt-chip gtt-gris ml-1">No se paga</span>
+            {% if l.motivo_no_pago %}<span class="small ml-1">{{ l.motivo_no_pago }}</span>{% endif %}
+          </td>
+          <td class="gtt-num-col">—</td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="px-3 py-2 small text-muted">Este GTT no tiene asesores.</div>
+    {% endif %}
+  </div>
+
+  <div class="gtt-acciones">
+    <a class="gtt-toggle-detalle mr-auto" data-toggle="collapse" href="#detalle-{{ g.pk }}" role="button"
+       aria-expanded="{% if abierto %}true{% else %}false{% endif %}">
+      <i class="fas fa-list-ul mr-1"></i><span class="gtt-ver">Ver asesores</span><span class="gtt-ocultar">Ocultar asesores</span>
+    </a>
+
+    {% if 'pdf' in g.acciones %}
+    <a href="/downloads/gtt/{{ proyecto }}/{{ g.pk }}" class="btn btn-sm btn-outline-secondary" target="_blank"><i class="far fa-file-pdf mr-1"></i>PDF</a>
+    {% endif %}
+
+    {% if 'editar' in g.acciones %}
+    <a href="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/editar" class="btn btn-sm btn-outline-primary"><i class="fas fa-pen mr-1"></i>{% if g.estado == 'Devuelto' %}Corregir{% else %}Editar{% endif %}</a>
+    {% endif %}
+    {% if 'eliminar' in g.acciones %}
+    <form method="post" action="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/accion"
+          onsubmit="return confirm('¿Eliminar el GTT #{{ g.pk }}? No se puede deshacer.')">{% csrf_token %}
+      <input type="hidden" name="tab" value="{{ tab_actual }}">
+      <button name="accion" value="eliminar" class="btn btn-sm btn-link text-danger">Eliminar</button>
+    </form>
+    {% endif %}
+
+    {% if 'devolver' in g.acciones %}
+    <button type="button" class="btn btn-sm btn-outline-danger" data-toggle="collapse" data-target="#devolver-{{ g.pk }}">Devolver</button>
+    {% endif %}
+    {% if 'verificar' in g.acciones %}
+    <form method="post" action="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/accion" class="gtt-una-vez">{% csrf_token %}
+      <input type="hidden" name="tab" value="{{ tab_actual }}">
+      <button name="accion" value="verificar" class="btn btn-sm btn-info"><i class="fas fa-check mr-1"></i>Verificar</button>
+    </form>
+    {% endif %}
+    {% if 'aprobar' in g.acciones %}
+    <form method="post" action="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/accion" class="gtt-una-vez">{% csrf_token %}
+      <input type="hidden" name="tab" value="{{ tab_actual }}">
+      <button name="accion" value="aprobar" class="btn btn-sm btn-success"><i class="fas fa-check-double mr-1"></i>Aprobar</button>
+    </form>
+    {% elif g.estado == 'Verificado' and puede_aprobar and g.verificado_por_id == request.user.pk %}
+    <span class="small text-muted">Tú lo verificaste: lo aprueba otra persona</span>
+    {% endif %}
+
+    {% if 'devolver' in g.acciones %}
+    <div class="collapse w-100" id="devolver-{{ g.pk }}">
+      <form method="post" action="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/accion" class="d-flex mt-2 gtt-una-vez">{% csrf_token %}
+        <input type="hidden" name="tab" value="{{ tab_actual }}">
+        <input type="text" name="motivo" class="form-control form-control-sm mr-2" maxlength="500" required
+               placeholder="¿Qué hay que corregir? Quien lo registró verá este mensaje">
+        <button name="accion" value="devolver" class="btn btn-sm btn-danger text-nowrap">Devolver</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</div>

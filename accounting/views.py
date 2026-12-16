@@ -1853,8 +1853,10 @@ def ajax_print_interfaz_banco(request):
             
         elif tipo == 'gtt':
             sheet.cell(2,7,'GTT')
+            # Solo GTT aprobados y lineas que se pagan (las excluidas quedan en 0).
             gtts = Detalle_gtt.objects.filter(gtt__fecha_desde=desde,gtt__fecha_hasta=hasta,
-                                              gtt__proyecto=proyecto)
+                                              gtt__proyecto=proyecto,gtt__estado='Aprobado',
+                                              valor__gt=0).select_related('asesor')
             row=4
             for line in gtts:
                 datos_asesor = line.asesor
@@ -4379,7 +4381,7 @@ def ajax_gtt_por_proy(request):
                 return JsonResponse({'data':json_gtt})
             elif tipo == 'detalle':
                 gtt = request.GET.get('gtt')
-                obj_detalle = Detalle_gtt.objects.filter(gtt=gtt)
+                obj_detalle = Detalle_gtt.objects.filter(gtt=gtt,gtt__estado='Aprobado',valor__gt=0).select_related('asesor')
                 list_mvtos = []
                 total = 0
                 for mvto in obj_detalle:

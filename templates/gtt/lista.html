@@ -1,0 +1,89 @@
+{% extends 'base.html' %}
+{% block title %}GTT {{ proyecto }}{% endblock %}
+{% block style %}{% include 'gtt/_estilos.html' %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 gtt-wrap">
+  <div class="d-flex justify-content-between align-items-start flex-wrap">
+    <div>
+      <h4 class="mb-0">GTT · {{ proyecto }}</h4>
+      <div class="gtt-sub">Se registra, lo verifica una persona y lo aprueba otra. Tesorería solo ve los aprobados.</div>
+    </div>
+    {% if puede_crear %}
+    <a href="/comercial/gtt/nuevo/{{ proyecto }}" class="btn btn-primary mt-2"><i class="fas fa-plus mr-1"></i>Nuevo GTT</a>
+    {% endif %}
+  </div>
+
+  {% for m in messages %}
+  <div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %} mt-3 mb-0" role="alert">{{ m }}</div>
+  {% endfor %}
+
+  <ul class="nav gtt-tabs mt-3 mb-3" role="tablist">
+    <li class="nav-item">
+      <a class="nav-link{% if tab == 'pendientes' %} active{% endif %}" data-toggle="pill" href="#tab-pendientes" role="tab" data-tab="pendientes">
+        Por verificar{% if pendientes %}<span class="badge badge-light">{{ pendientes|length }}</span>{% endif %}
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link{% if tab == 'por-aprobar' %} active{% endif %}" data-toggle="pill" href="#tab-por-aprobar" role="tab" data-tab="por-aprobar">
+        Por aprobar{% if por_aprobar %}<span class="badge badge-light">{{ por_aprobar|length }}</span>{% endif %}
+      </a>
+    </li>
+    <li class="nav-item">
+      <a class="nav-link{% if tab == 'aprobados' %} active{% endif %}" data-toggle="pill" href="#tab-aprobados" role="tab" data-tab="aprobados">
+        Aprobados y cerrados<span class="badge badge-light">{{ total_aprobados }}</span>
+      </a>
+    </li>
+  </ul>
+
+  <div class="tab-content">
+    <div class="tab-pane fade{% if tab == 'pendientes' %} show active{% endif %}" id="tab-pendientes" role="tabpanel">
+      {% for g in pendientes %}
+        {% include 'gtt/_tarjeta.html' with tab_actual='pendientes' abierto=forloop.first %}
+      {% empty %}
+        <div class="gtt-card gtt-vacio"><i class="fas fa-check-circle"></i>No hay GTT esperando verificación.</div>
+      {% endfor %}
+    </div>
+
+    <div class="tab-pane fade{% if tab == 'por-aprobar' %} show active{% endif %}" id="tab-por-aprobar" role="tabpanel">
+      {% for g in por_aprobar %}
+        {% include 'gtt/_tarjeta.html' with tab_actual='por-aprobar' abierto=forloop.first %}
+      {% empty %}
+        <div class="gtt-card gtt-vacio"><i class="fas fa-check-circle"></i>No hay GTT esperando aprobación.</div>
+      {% endfor %}
+    </div>
+
+    <div class="tab-pane fade{% if tab == 'aprobados' %} show active{% endif %}" id="tab-aprobados" role="tabpanel">
+      {% for g in aprobados %}
+        {% include 'gtt/_tarjeta.html' with tab_actual='aprobados' abierto=False %}
+      {% empty %}
+        <div class="gtt-card gtt-vacio"><i class="far fa-folder-open"></i>Este proyecto aún no tiene GTT aprobados ni cerrados.</div>
+      {% endfor %}
+      {% if hay_mas_aprobados %}
+      <div class="text-center mt-3">
+        <a href="?tab=aprobados&aprobados=todos" class="btn btn-sm btn-outline-secondary">Ver los {{ total_aprobados }}</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block jsbottom %}
+<script>
+(function () {
+  // Mantener la pestaña en la URL para que recargar o volver no la pierda.
+  $('.gtt-tabs a[data-toggle="pill"]').on('shown.bs.tab', function (e) {
+    var params = new URLSearchParams(window.location.search);
+    params.set('tab', $(e.target).data('tab'));
+    history.replaceState(null, '', window.location.pathname + '?' + params.toString());
+  });
+  // Evitar doble envío de verificar/aprobar/devolver.
+  $('form.gtt-una-vez').on('submit', function () {
+    var $btn = $(this).find('button[name=accion]');
+    if ($btn.prop('disabled')) return false;
+    setTimeout(function () { $btn.prop('disabled', true); }, 0);
+  });
+})();
+</script>
+{% endblock %}

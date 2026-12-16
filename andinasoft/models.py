@@ -1107,23 +1107,87 @@ class ItemsInforme(models.Model):
         managed = True
         
 class Gtt(models.Model):
+    """GTT semanal de un proyecto. Flujo: Pendiente -> Verificado -> Aprobado.
+
+    Quien verifica o aprueba puede devolverlo al creador (Devuelto); al
+    corregirlo vuelve a Pendiente. Tesoreria, la interfaz PAB y Alegra solo
+    leen los 'Aprobado'. usuario_crea / usuario_aprueba se siguen llenando con
+    el username porque el PDF busca la firma por ese nombre.
+    """
+    PENDIENTE = 'Pendiente'
+    VERIFICADO = 'Verificado'
+    APROBADO = 'Aprobado'
+    DEVUELTO = 'Devuelto'
+    # Pendientes viejos que se cerraron al estrenar el flujo (migracion 0096):
+    # no son aprobados, asi que tesoreria, PAB y Alegra no los toman.
+    CERRADO = 'Cerrado'
+    ESTADOS = (
+        (PENDIENTE, 'Pendiente'),
+        (VERIFICADO, 'Verificado'),
+        (APROBADO, 'Aprobado'),
+        (DEVUELTO, 'Devuelto'),
+        (CERRADO, 'Cerrado'),
+    )
+    EDITABLES = (PENDIENTE, DEVUELTO)
+
     id_pago = models.AutoField(primary_key=True)
     fecha_desde = models.DateField()
     fecha_hasta = models.DateField()
     proyecto = models.CharField(max_length=255,null=True,blank=True)
-    estado = models.CharField(max_length=255,null=True,blank=True)
+    estado = models.CharField(max_length=255,null=True,blank=True,choices=ESTADOS)
     usuario_crea = models.CharField(max_length=255,null=True,blank=True)
     usuario_aprueba = models.CharField(max_length=255,null=True,blank=True)
-    
+    creado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                   db_constraint=False, related_name='gtt_creados')
+    creado_en = models.DateTimeField(null=True, blank=True)
+    verificado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                       db_constraint=False, related_name='gtt_verificados')
+    verificado_en = models.DateTimeField(null=True, blank=True)
+    aprobado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                     db_constraint=False, related_name='gtt_aprobados')
+    aprobado_en = models.DateTimeField(null=True, blank=True)
+    devuelto_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
+                                     db_constraint=False, related_name='gtt_devueltos')
+    devuelto_en = models.DateTimeField(null=True, blank=True)
+    motivo_devolucion = models.CharField(max_length=500, blank=True, default='')
+
     class Meta:
         managed = True
+        permissions = (
+            ('verificar_gtt', 'Puede verificar GTT'),
+            ('aprobar_gtt', 'Puede aprobar GTT'),
+        )
+
+    @property
+    def editable(self):
+        return self.estado in self.EDITABLES
+
+    def es_creador(self, user):
+        if self.creado_por_id:
+            return self.creado_por_id == user.pk
+        return bool(self.usuario_crea) and self.usuario_crea == user.get_username()
+
+    @property
+    def color_estado(self):
+        return {
+            self.PENDIENTE: 'warning',
+            self.VERIFICADO: 'info',
+            self.APROBADO: 'success',
+            self.DEVUELTO: 'danger',
+            self.CERRADO: 'secondary',
+        }.get(self.estado, 'secondary')
+
 
 class Detalle_gtt(models.Model):
+    """Linea de un GTT. Si no se le paga al asesor queda con pagar=False y
+    valor=0, para que Alegra, tesoreria y PAB (que filtran valor>0) la ignoren."""
     id_pago = models.AutoField(primary_key=True)
     gtt = models.ForeignKey(Gtt,on_delete=models.CASCADE)
-    asesor = models.ForeignKey(asesores,on_delete=models.CASCADE)
+    asesor = models.ForeignKey(asesores,on_delete=models.PROTECT)
     valor = models.IntegerField()
-    
+    pagar = models.BooleanField(default=True)
+    motivo_no_pago = models.CharField(max_length=255, blank=True, default='')
+
     class Meta:
         managed = True
     

@@ -25,6 +25,7 @@ from andinasoft import cartera_gestor_views
 from andinasoft import documento_fechas_views
 from andinasoft import servicio_cliente_views
 from andinasoft import novaciones_views
+from andinasoft import gtt_views
 from buildingcontrol import views as building_views, pdf as building_pdf
 from crm import views as crm_views
 from accounting import views as account_views
@@ -59,9 +60,13 @@ urlpatterns = [
     path('reg_asesor/success',views.registro_exitoso, name='reg_asesor_exitoso'),
     path('comercial/lista_asesores/<proyecto>',views.lista_asesores,name='lista asesores'),
     path('comercial/lista_asesores_general/<proyecto>',views.lista_asesores_general,name='lista general asesores'),
-    path('comercial/gtt/<proyecto>',views.lista_gtt),
-    path('comercial/gtt/nuevo/<proyecto>',views.nuevo_gtt),
-    path('downloads/gtt/<proyecto>/<gtt>',views.printGtt),
+    path('comercial/gtt/nuevo/<proyecto>',gtt_views.formulario_gtt,name='gtt nuevo'),
+    path('comercial/gtt/<proyecto>/<int:pk>/editar',gtt_views.formulario_gtt,name='gtt editar'),
+    path('comercial/gtt/<proyecto>/<int:pk>/accion',gtt_views.accion_gtt,name='gtt accion'),
+    path('comercial/gtt/<proyecto>/asesores',gtt_views.buscar_asesores_gtt,name='gtt buscar asesores'),
+    path('comercial/gtt/<proyecto>/traslapes',gtt_views.traslapes_gtt,name='gtt traslapes'),
+    path('comercial/gtt/<proyecto>',gtt_views.lista_gtt,name='gtt lista'),
+    path('downloads/gtt/<proyecto>/<int:gtt>',gtt_views.pdf_gtt),
     path('downloads/gtt/<proyecto>/<desde>/<hasta>',views.printComisiones),
     path('adjudicaciones/<proyecto>',views.lista_adjudicaciones,name='lista adjudicaciones'),
     path('adjudicaciones/<proyecto>/<adj>/',views.detalle_adjudicacion,name='detalle adjudicacion'),

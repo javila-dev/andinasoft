@@ -8450,11 +8450,10 @@ class GenerarPDF():
       story.append(FrameBreak())
       frame_firma=Frame(24.7*mm,18*mm,67.6*mm,15*mm,showBoundary=0,leftPadding=0,topPadding=0,bottomPadding=0)
       frames.append(frame_firma)
-      try:
-        firma=Image(f'./resources/Firmas/{crea}.png',width=40*mm,height=15*mm)
-        story.append(firma)
-      except:
-        pass
+      # Image carga el archivo al construir el PDF, asi que el try no lo atrapaba.
+      ruta_firma=f'./resources/Firmas/{crea}.png'
+      if os.path.exists(ruta_firma):
+        story.append(Image(ruta_firma,width=40*mm,height=15*mm))
       story.append(FrameBreak())
       
       frame_nombre=Frame(119*mm,10*mm,67.6*mm,7*mm,showBoundary=0,leftPadding=0,topPadding=0,bottomPadding=0)
@@ -8464,11 +8463,10 @@ class GenerarPDF():
       story.append(FrameBreak())
       frame_firma=Frame(119*mm,18*mm,67.6*mm,15*mm,showBoundary=0,leftPadding=0,topPadding=0,bottomPadding=0)
       frames.append(frame_firma)
-      try:
-        firma=Image(f'./resources/Firmas/{aprueba}.png',width=40*mm,height=15*mm)
-        story.append(firma)
-      except:
-        pass
+      # Image carga el archivo al construir el PDF, asi que el try no lo atrapaba.
+      ruta_firma=f'./resources/Firmas/{aprueba}.png'
+      if os.path.exists(ruta_firma):
+        story.append(Image(ruta_firma,width=40*mm,height=15*mm))
       story.append(FrameBreak())
       
       page=PageTemplate(id='pagina1',frames=frames,pagesize=A4)
