@@ -137,46 +137,79 @@ def recalcular_cuotas(cuotas, pendiente, tasa):
 # Validación
 # ---------------------------------------------------------------------------
 
-def validar_integridad_plan(proyecto, adj, capital_plan_antes=None):
-    """Valida el plan después del abono. Retorna (es_valido, errores)."""
+# El abono solo se rechaza por lo que él mismo daña. Hay planes con descuadres viejos
+# (p. ej. una cuota de 2019 pagada con $995 de más); si se validara el plan entero,
+# ningún abono a capital pasaría en esas adjudicaciones. Por eso se lee el estado
+# antes y después y se comparan: una cuota que ya estaba negativa o descuadrada y que
+# no empeoró se avisa, no bloquea. Los descuadres de totales (plan contra saldos,
+# recaudos sin cuota) siempre bloquean: con ellos el abono calcularía sobre datos malos.
+
+SIN_ANOMALIAS = {
+    'cap_plan': CERO, 'cap_saldos': CERO,
+    'cap_recaudado': CERO, 'cap_rcdo_saldos': CERO,
+    'descuadradas': [], 'capital_negativo': {}, 'interes_negativo': {},
+}
+
+
+def leer_anomalias(proyecto, adj):
+    """Foto de los totales y de las cuotas con problemas del plan de `adj`."""
+    plan = _sin_sf(PlanPagos.objects.using(proyecto).filter(adj=adj))
+    saldos = _sin_sf(saldos_adj.objects.using(proyecto).filter(adj=adj))
+    return {
+        'cap_plan': plan.aggregate(s=Sum('capital'))['s'] or CERO,
+        'cap_saldos': saldos.aggregate(s=Sum('capital'))['s'] or CERO,
+        'cap_recaudado': Recaudos.objects.using(proyecto).filter(
+            idadjudicacion=adj, estado='Aprobado'
+        ).exclude(idcta__startswith='SF').aggregate(s=Sum('capital'))['s'] or CERO,
+        'cap_rcdo_saldos': saldos.aggregate(s=Sum('rcdocapital'))['s'] or CERO,
+        'descuadradas': [
+            c.idcta for c in plan
+            if abs(_d(c.capital) + _d(c.intcte) - _d(c.cuota)) > TOLERANCIA
+        ],
+        'capital_negativo': dict(saldos.filter(saldocapital__lt=-TOLERANCIA)
+                                 .values_list('idcta', 'saldocapital')),
+        'interes_negativo': dict(saldos.filter(saldointcte__lt=-TOLERANCIA)
+                                 .values_list('idcta', 'saldointcte')),
+    }
+
+
+def _empeoraron(antes, despues):
+    """Cuotas negativas nuevas, o que ya lo eran y quedaron más negativas."""
+    return [idcta for idcta, saldo in despues.items()
+            if idcta not in antes or _d(saldo) < _d(antes[idcta]) - TOLERANCIA]
+
+
+def comparar_anomalias(antes, despues, capital_plan_antes=None):
+    """Errores que causó el abono: lo nuevo o lo que empeoró respecto a `antes`."""
+    antes = antes or SIN_ANOMALIAS
     errores = []
 
-    cap_plan = _sin_sf(PlanPagos.objects.using(proyecto).filter(adj=adj)).aggregate(
-        s=Sum('capital'))['s'] or CERO
-    cap_saldos = _sin_sf(saldos_adj.objects.using(proyecto).filter(adj=adj)).aggregate(
-        s=Sum('capital'))['s'] or CERO
-    if abs(cap_plan - cap_saldos) > TOLERANCIA:
+    if abs(despues['cap_plan'] - despues['cap_saldos']) > TOLERANCIA:
         errores.append({
             'code': 'CAPITAL_PLAN_MISMATCH',
-            'message': f'Capital del plan ({cap_plan:,.0f}) no coincide con saldos ({cap_saldos:,.0f}).',
+            'message': (f'Capital del plan ({despues["cap_plan"]:,.0f}) no coincide con saldos '
+                        f'({despues["cap_saldos"]:,.0f}).'),
             'severity': 'critical',
         })
 
-    if capital_plan_antes is not None and abs(cap_plan - _d(capital_plan_antes)) > TOLERANCIA:
+    if capital_plan_antes is not None and abs(despues['cap_plan'] - _d(capital_plan_antes)) > TOLERANCIA:
         errores.append({
             'code': 'CAPITAL_TOTAL_CAMBIO',
             'message': (f'El capital total del plan cambió de {_d(capital_plan_antes):,.0f} '
-                        f'a {cap_plan:,.0f}.'),
+                        f'a {despues["cap_plan"]:,.0f}.'),
             'severity': 'critical',
         })
 
-    cap_recaudado = Recaudos.objects.using(proyecto).filter(
-        idadjudicacion=adj, estado='Aprobado'
-    ).exclude(idcta__startswith='SF').aggregate(s=Sum('capital'))['s'] or CERO
-    cap_rcdo_saldos = _sin_sf(saldos_adj.objects.using(proyecto).filter(adj=adj)).aggregate(
-        s=Sum('rcdocapital'))['s'] or CERO
-    if abs(cap_recaudado - cap_rcdo_saldos) > TOLERANCIA:
+    if abs(despues['cap_recaudado'] - despues['cap_rcdo_saldos']) > TOLERANCIA:
         errores.append({
             'code': 'CAPITAL_RECAUDADO_MISMATCH',
-            'message': (f'Capital recaudado ({cap_recaudado:,.0f}) no coincide con lo aplicado '
-                        f'a cuotas del plan ({cap_rcdo_saldos:,.0f}); hay recaudos sin cuota.'),
+            'message': (f'Capital recaudado ({despues["cap_recaudado"]:,.0f}) no coincide con lo '
+                        f'aplicado a cuotas del plan ({despues["cap_rcdo_saldos"]:,.0f}); '
+                        'hay recaudos sin cuota.'),
             'severity': 'critical',
         })
 
-    descuadradas = [
-        c.idcta for c in _sin_sf(PlanPagos.objects.using(proyecto).filter(adj=adj))
-        if abs(_d(c.capital) + _d(c.intcte) - _d(c.cuota)) > TOLERANCIA
-    ]
+    descuadradas = [c for c in despues['descuadradas'] if c not in antes['descuadradas']]
     if descuadradas:
         errores.append({
             'code': 'CUOTAS_DESCUADRADAS',
@@ -184,24 +217,46 @@ def validar_integridad_plan(proyecto, adj, capital_plan_antes=None):
             'severity': 'critical',
         })
 
-    negativas = list(_sin_sf(saldos_adj.objects.using(proyecto).filter(adj=adj)).filter(
-        saldocapital__lt=-TOLERANCIA).values_list('idcta', flat=True)[:5])
+    negativas = _empeoraron(antes['capital_negativo'], despues['capital_negativo'])
     if negativas:
         errores.append({
             'code': 'SALDO_CAPITAL_NEGATIVO',
-            'message': f'Cuotas con saldo de capital negativo: {", ".join(negativas)}',
+            'message': f'Cuotas con saldo de capital negativo: {", ".join(negativas[:5])}',
             'severity': 'critical',
         })
 
-    int_negativo = list(_sin_sf(saldos_adj.objects.using(proyecto).filter(adj=adj)).filter(
-        saldointcte__lt=-TOLERANCIA).values_list('idcta', flat=True)[:5])
+    int_negativo = _empeoraron(antes['interes_negativo'], despues['interes_negativo'])
     if int_negativo:
         errores.append({
             'code': 'SALDO_INTERES_NEGATIVO',
-            'message': f'Cuotas con saldo de interés negativo: {", ".join(int_negativo)}',
+            'message': f'Cuotas con saldo de interés negativo: {", ".join(int_negativo[:5])}',
             'severity': 'critical',
         })
 
+    return errores
+
+
+def avisos_previos(antes):
+    """Lo que ya estaba mal antes del abono, como aviso para que se revise aparte."""
+    partes = [f'{idcta} con saldo de capital {_d(saldo):,.0f}'
+              for idcta, saldo in antes['capital_negativo'].items()]
+    partes += [f'{idcta} con saldo de interés {_d(saldo):,.0f}'
+               for idcta, saldo in antes['interes_negativo'].items()]
+    if antes['descuadradas']:
+        partes.append(f'cuotas descuadradas: {", ".join(antes["descuadradas"][:5])}')
+    if not partes:
+        return []
+    return [{
+        'code': 'PLAN_CON_DESCUADRES_PREVIOS',
+        'message': ('El plan ya tenía descuadres antes de este abono (no los causó este recibo '
+                    'y no se tocaron): ' + '; '.join(partes[:6]) + '. Revísalos aparte.'),
+        'severity': 'warning',
+    }]
+
+
+def validar_integridad_plan(proyecto, adj, capital_plan_antes=None, antes=None):
+    """Valida el plan después del abono contra la foto `antes`. Retorna (es_valido, errores)."""
+    errores = comparar_anomalias(antes, leer_anomalias(proyecto, adj), capital_plan_antes)
     return len(errores) == 0, errores
 
 
@@ -258,6 +313,8 @@ def aplicar_abono_capital(*, proyecto, adj, nro_recibo, fecha, fecha_corte, valo
                         'revisa la diferencia aparte.'),
             'severity': 'warning',
         })
+    anomalias_antes = leer_anomalias(proyecto, adj)
+    alertas += avisos_previos(anomalias_antes)
 
     backup_plan_y_recaudos(proyecto, adj, user)
 
@@ -267,7 +324,8 @@ def aplicar_abono_capital(*, proyecto, adj, nro_recibo, fecha, fecha_corte, valo
         with transaction.atomic(using=proyecto):
             resultado = _aplicar(proyecto, adj, nro_recibo, fecha, fecha_corte, valor,
                                  cobro_mora, usuario, tasa)
-            es_valido, errores = validar_integridad_plan(proyecto, adj, capital_plan_antes)
+            es_valido, errores = validar_integridad_plan(proyecto, adj, capital_plan_antes,
+                                                         anomalias_antes)
             det = Recaudos.objects.using(proyecto).filter(
                 recibo=nro_recibo, idadjudicacion=adj
             ).aggregate(c=Sum('capital'), i=Sum('interescte'), m=Sum('interesmora'))

@@ -10,7 +10,10 @@ from decimal import Decimal
 from django.test import SimpleTestCase
 
 from andinasoft.abono_capital_service import (
+    SIN_ANOMALIAS,
     AbonoCapitalError,
+    avisos_previos,
+    comparar_anomalias,
     distribuir_en_vencidas,
     recalcular_cuotas,
 )
@@ -203,3 +206,54 @@ class DistribuirEnVencidasTests(SimpleTestCase):
         lineas, sobrante = distribuir_en_vencidas(cuotas, D('100'))
         self.assertEqual(lineas, [])
         self.assertEqual(sobrante, D('100'))
+
+
+class CompararAnomaliasTests(SimpleTestCase):
+    """El abono solo se rechaza por lo que él mismo daña, no por descuadres viejos."""
+
+    def _estado(self, **cambios):
+        estado = {**SIN_ANOMALIAS, 'cap_plan': D('1000'), 'cap_saldos': D('1000'),
+                  'cap_recaudado': D('400'), 'cap_rcdo_saldos': D('400')}
+        estado.update(cambios)
+        return estado
+
+    def test_negativo_viejo_que_no_cambia_no_bloquea_y_se_avisa(self):
+        antes = self._estado(capital_negativo={'FN16': D('-995.25')})
+        despues = self._estado(capital_negativo={'FN16': D('-995.25')})
+        self.assertEqual(comparar_anomalias(antes, despues, D('1000')), [])
+        avisos = avisos_previos(antes)
+        self.assertEqual(avisos[0]['severity'], 'warning')
+        self.assertIn('FN16', avisos[0]['message'])
+
+    def test_negativo_nuevo_bloquea(self):
+        antes = self._estado(capital_negativo={'FN16': D('-995.25')})
+        despues = self._estado(capital_negativo={'FN16': D('-995.25'), 'FN40': D('-500')})
+        errores = comparar_anomalias(antes, despues)
+        self.assertEqual([e['code'] for e in errores], ['SALDO_CAPITAL_NEGATIVO'])
+        self.assertIn('FN40', errores[0]['message'])
+        self.assertNotIn('FN16', errores[0]['message'])
+
+    def test_negativo_viejo_que_empeora_bloquea(self):
+        antes = self._estado(interes_negativo={'FN16': D('-10')})
+        despues = self._estado(interes_negativo={'FN16': D('-300')})
+        self.assertEqual([e['code'] for e in comparar_anomalias(antes, despues)],
+                         ['SALDO_INTERES_NEGATIVO'])
+
+    def test_descuadre_de_totales_siempre_bloquea_aunque_ya_existiera(self):
+        antes = self._estado(cap_recaudado=D('450'), cap_saldos=D('900'))
+        errores = comparar_anomalias(antes, self._estado(cap_recaudado=D('450'), cap_saldos=D('900')))
+        self.assertEqual({e['code'] for e in errores},
+                         {'CAPITAL_RECAUDADO_MISMATCH', 'CAPITAL_PLAN_MISMATCH'})
+        self.assertEqual(avisos_previos(antes), [])
+
+    def test_sin_foto_previa_valida_todo(self):
+        despues = self._estado(capital_negativo={'FN16': D('-995.25')},
+                               descuadradas=['FN3'], cap_saldos=D('900'))
+        codigos = {e['code'] for e in comparar_anomalias(None, despues)}
+        self.assertEqual(codigos, {'SALDO_CAPITAL_NEGATIVO', 'CUOTAS_DESCUADRADAS',
+                                   'CAPITAL_PLAN_MISMATCH'})
+
+    def test_capital_total_que_cambia_bloquea(self):
+        errores = comparar_anomalias(self._estado(), self._estado(cap_plan=D('1200'), cap_saldos=D('1200')),
+                                     capital_plan_antes=D('1000'))
+        self.assertEqual([e['code'] for e in errores], ['CAPITAL_TOTAL_CAMBIO'])
