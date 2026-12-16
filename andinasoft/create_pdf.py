@@ -2,7 +2,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.pdfmetrics import registerFontFamily,stringWidth, getFont
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, Frame, Image, Spacer, SimpleDocTemplate, Table, TableStyle
-from reportlab.platypus import PageTemplate, BaseDocTemplate, NextPageTemplate, NextFrameFlowable, FrameBreak, PageBreak
+from reportlab.platypus import PageTemplate, BaseDocTemplate, NextPageTemplate, NextFrameFlowable, FrameBreak, PageBreak, KeepInFrame
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.pagesizes import A4, LEGAL
@@ -7949,158 +7949,167 @@ class GenerarPDF():
           Estilo_peq=ParagraphStyle('titulares',fontName='centuryg',fontSize=8)
           Estilo_med=ParagraphStyle('titulares',fontName='centuryg',fontSize=10)
           Estilo_med_centrado=ParagraphStyle('titulares',alignment=1,fontName='centuryg',fontSize=10)
+
+          # Cada dato va en una casilla fija de una sola linea. Si un texto no
+          # cabe, se encoge: si se partiera en dos lineas, la sobra pasaria a la
+          # casilla siguiente y correria todo el documento.
+          def celda(texto,estilo):
+            return KeepInFrame(0,0,[Paragraph(texto,estilo)],mode='shrink')
+
+          def pesos(valor):
+            return f'${round(valor or 0):,}'
           
           ajuste_v=10*mm
           
           frame_fecha=Frame(76.5*mm,261.6*mm+ajuste_v,60*mm,5*mm,id='fecha',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_fecha)
-          story.append(Paragraph('<strong>Fecha y Hora: </strong>'+fecha,Estilo_peq))
+          story.append(celda('<strong>Fecha y Hora: </strong>'+fecha,Estilo_peq))
           story.append(FrameBreak())
           
           frame_adj=Frame(20.7*mm,233*mm+ajuste_v,40*mm,5*mm,id='adj',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_adj)
-          story.append(Paragraph(adj,Estilo_med))
+          story.append(celda(adj,Estilo_med))
           story.append(FrameBreak())
           
           frame_nombre=Frame(73*mm,233*mm+ajuste_v,60*mm,5*mm,id='nombre',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_nombre)
-          story.append(Paragraph(nombre[:24],Estilo_med))
+          story.append(celda(nombre[:24],Estilo_med))
           story.append(FrameBreak())
           
           frame_proyecto=Frame(147*mm,233*mm+ajuste_v,53.4*mm,5*mm,id='proyecto',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_proyecto)
-          story.append(Paragraph(proyecto,Estilo_med))
+          story.append(celda(proyecto,Estilo_med))
           story.append(FrameBreak())
           
           frame_direccion=Frame(29.2*mm,225*mm+ajuste_v,71*mm,5*mm,id='direccion',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_direccion)
-          story.append(Paragraph(direccion[:36],Estilo_peq))
+          story.append(celda(direccion[:36],Estilo_peq))
           story.append(FrameBreak())
           
           frame_Inmueble=Frame(114*mm,225*mm+ajuste_v,39*mm,5*mm,id='inmueble',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_Inmueble)
-          story.append(Paragraph(inmueble,Estilo_med))
+          story.append(celda(inmueble,Estilo_med))
           story.append(FrameBreak())
           
           frame_telefono=Frame(166.5*mm,224*mm+ajuste_v,33*mm,5*mm,id='telefono',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_telefono)
-          story.append(Paragraph(telefono[:20],Estilo_peq))
+          story.append(celda(telefono[:20],Estilo_peq))
           story.append(FrameBreak())
           
           frame_valor=Frame(40*mm,205.5*mm+ajuste_v,150*mm,5*mm,id='valor',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_valor)
-          story.append(Paragraph(f'${valor_contrato:,}',Estilo_med))
+          story.append(celda(pesos(valor_contrato),Estilo_med))
           story.append(FrameBreak())
           
           frame_ci=Frame(37.7*mm,195*mm+ajuste_v,31*mm,5*mm,id='valor_ci',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_ci)
-          story.append(Paragraph(f'${vr_ci:,}',Estilo_med))
+          story.append(celda(pesos(vr_ci),Estilo_med))
           story.append(FrameBreak())
           
           frame_rcd_ci=Frame(97.2*mm,195*mm+ajuste_v,31*mm,5*mm,id='rcd_ci',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_rcd_ci)
-          story.append(Paragraph(f'${rcdo_ci:,}',Estilo_med))
+          story.append(celda(pesos(rcdo_ci),Estilo_med))
           story.append(FrameBreak())
           
           frame_sdo_ci=Frame(148*mm,195*mm+ajuste_v,51*mm,5*mm,id='sdo_ci',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_sdo_ci)
-          story.append(Paragraph(f'${saldo_ci:,}',Estilo_med))
+          story.append(celda(pesos(saldo_ci),Estilo_med))
           story.append(FrameBreak())
           
           frame_fn=Frame(37.7*mm,184*mm+ajuste_v,31*mm,5*mm,id='valor_fn',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_fn)
-          story.append(Paragraph(f'${vr_fn:,}',Estilo_med))
+          story.append(celda(pesos(vr_fn),Estilo_med))
           story.append(FrameBreak())
           
           frame_rcd_fn=Frame(107*mm,184*mm+ajuste_v,26*mm,5*mm,id='rcd_fn',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_rcd_fn)
-          story.append(Paragraph(f'${rcdo_fn:,}',Estilo_med))
+          story.append(celda(pesos(rcdo_fn),Estilo_med))
           story.append(FrameBreak())
           
           frame_sdo_fn=Frame(169*mm,184*mm+ajuste_v,31*mm,5*mm,id='sdo_fn',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_sdo_fn)
-          story.append(Paragraph(f'${saldo_fn:,}',Estilo_med))
+          story.append(celda(pesos(saldo_fn),Estilo_med))
           story.append(FrameBreak())
           
           frame_nro_fn=Frame(36*mm,173*mm+ajuste_v,31*mm,5*mm,id='nro_fn',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_nro_fn)
-          story.append(Paragraph(str(ctas_fn),Estilo_med))
+          story.append(celda(str(ctas_fn),Estilo_med))
           story.append(FrameBreak())
           
           frame_vrcta_fn=Frame(99*mm,173*mm+ajuste_v,31*mm,5*mm,id='vrcta_fn',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_vrcta_fn)
-          story.append(Paragraph(f'${vr_cta_fn:,}',Estilo_med))
+          story.append(celda(pesos(vr_cta_fn),Estilo_med))
           story.append(FrameBreak())
           
           frame_tasa_fn=Frame(164*mm,173*mm+ajuste_v,31*mm,5*mm,id='tasa_fn',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_tasa_fn)
-          story.append(Paragraph(f'{tasa}% M.V',Estilo_med))
+          story.append(celda(f'{tasa}% M.V',Estilo_med))
           story.append(FrameBreak())
           
           frame_vr_ce=Frame(34*mm,161.5*mm+ajuste_v,31*mm,5*mm,id='vr_ce',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_vr_ce)
-          story.append(Paragraph(f'${vr_ce:,}',Estilo_med))
+          story.append(celda(pesos(vr_ce),Estilo_med))
           story.append(FrameBreak())
           
           frame_nro_ce=Frame(80*mm,161.5*mm+ajuste_v,11*mm,5*mm,id='nro_ce',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_nro_ce)
-          story.append(Paragraph(str(ctas_ce),Estilo_med))
+          story.append(celda(str(ctas_ce),Estilo_med))
           story.append(FrameBreak())
           
           frame_rcd_ce=Frame(123*mm,161.5*mm+ajuste_v,22.5*mm,5*mm,id='rcd_ce',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_rcd_ce)
-          story.append(Paragraph(f'${rcdo_ce:,}'[:11],Estilo_med))
+          story.append(celda(pesos(rcdo_ce),Estilo_med))
           story.append(FrameBreak())
           
           frame_sdo_ce=Frame(173*mm,161.5*mm+ajuste_v,25*mm,5*mm,id='sdo_ce',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_sdo_ce)
-          story.append(Paragraph(f'${saldo_ce:,}',Estilo_med))
+          story.append(celda(pesos(saldo_ce),Estilo_med))
           story.append(FrameBreak())
           
           frame_vr_co=Frame(25.6*mm,150*mm+ajuste_v,43*mm,5*mm,id='vr_co',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_vr_co)
-          story.append(Paragraph(f'${vr_co:,}',Estilo_med))
+          story.append(celda(pesos(vr_co),Estilo_med))
           story.append(FrameBreak())
           
           frame_rcd_co=Frame(94.5*mm,150*mm+ajuste_v,30*mm,5*mm,id='rcd_co',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_rcd_co)
-          story.append(Paragraph(f'${rcdo_co:,}',Estilo_med))
+          story.append(celda(pesos(rcdo_co),Estilo_med))
           story.append(FrameBreak())
           
           frame_sdo_co=Frame(147*mm,150*mm+ajuste_v,51*mm,5*mm,id='sdo_co',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_sdo_co)
-          story.append(Paragraph(f'${saldo_co:,}',Estilo_med))
+          story.append(celda(pesos(saldo_co),Estilo_med))
           story.append(FrameBreak())
           
           frame_rcdo_total=Frame(33.6*mm,139.5*mm+ajuste_v,35.5*mm,5*mm,id='rcd_total',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_rcdo_total)
-          story.append(Paragraph(f'${rcdo_total:,}',Estilo_med))
+          story.append(celda(pesos(rcdo_total),Estilo_med))
           story.append(FrameBreak())
           
           frame_sdo_total=Frame(100*mm,139.5*mm+ajuste_v,34.7*mm,5*mm,id='sdo_total',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_sdo_total)
-          story.append(Paragraph(f'${saldo_total:,}',Estilo_med))
+          story.append(celda(pesos(saldo_total),Estilo_med))
           story.append(FrameBreak())
           
           frame_mora=Frame(166*mm,139.5*mm+ajuste_v,34.7*mm,5*mm,id='mora',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_mora)
-          story.append(Paragraph(f'${saldo_mora:,}',Estilo_med))
+          story.append(celda(pesos(saldo_mora),Estilo_med))
           story.append(FrameBreak())
           
           frame_ctas_venc=Frame(36.5*mm,128.8*mm+ajuste_v,32.5*mm,5*mm,id='ctas_venc',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_ctas_venc)
-          story.append(Paragraph(str(ctas_vencidas),Estilo_med))
+          story.append(celda(str(ctas_vencidas),Estilo_med))
           story.append(FrameBreak())
           
           frame_sdo_vencido=Frame(89.6*mm,128.8*mm+ajuste_v,34.7*mm,5*mm,id='sdo_vencido',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_sdo_vencido)
           if saldo_vencido==None: saldo_vencido=0
-          story.append(Paragraph(f'${saldo_vencido:,}',Estilo_med))
+          story.append(celda(pesos(saldo_vencido),Estilo_med))
           story.append(FrameBreak())
           
           frame_dias_mora=Frame(153*mm,128.8*mm+ajuste_v,34.7*mm,5*mm,id='dias_mora',showBoundary=0,topPadding=0,leftPadding=0,bottomPadding=0,rightPadding=0)
           frames_pag1.append(frame_dias_mora)
-          story.append(Paragraph(str(dias_mora),Estilo_med))
+          story.append(celda(str(dias_mora),Estilo_med))
           story.append(FrameBreak())
           
           story.append(Paragraph('<strong>Cuotas Pagadas</strong>',Estilo_med_centrado))
