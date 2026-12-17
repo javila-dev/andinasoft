@@ -19,6 +19,8 @@ from andinasoft.create_pdf import GenerarPDF
 from andinasoft.models import Gtt, proyectos
 
 APROBADOS_VISIBLES = 20
+# Marcados activos en la tabla pero que la app no muestra (igual que proyectos_accesibles).
+PROYECTOS_OCULTOS = {'sotavento'}
 
 
 def _url_lista(tab=None, proyecto=None):
@@ -27,10 +29,12 @@ def _url_lista(tab=None, proyecto=None):
 
 
 def _proyectos_activos():
-    """Proyectos en los que se puede registrar un GTT nuevo."""
+    """Proyectos en los que se puede registrar un GTT nuevo: los mismos activos que
+    muestran cartera y el inicio (con BD y sin Sotavento)."""
     nombres = (proyectos.objects.filter(activo=True).exclude(proyecto='default')
                .order_by('proyecto').values_list('proyecto', flat=True))
-    return [p for p in nombres if p in connections.databases]
+    return [p for p in nombres
+            if p in connections.databases and p.lower() not in PROYECTOS_OCULTOS]
 
 
 def _proyectos_filtro():
