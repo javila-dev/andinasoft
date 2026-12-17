@@ -37,6 +37,7 @@ urlpatterns = [
     path('references/save-receipt-formas-pago', views.references_save_receipt_formas_pago, name='alegra-references-save-receipt-formas-pago'),
     path('preview', views.preview, name='alegra-preview'),
     path('send', views.send, name='alegra-send'),
+    path('lotes/', views.batches_page, name='alegra-batches-page'),
     path('batches/', views.batch_list, name='alegra-batch-list'),
     path('batches/delete-previews', views.batch_delete_previews, name='alegra-batch-delete-previews'),
     path('batches/<int:batch_id>', views.batch_detail, name='alegra-batch-detail'),

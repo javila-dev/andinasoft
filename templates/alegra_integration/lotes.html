@@ -1,0 +1,169 @@
+{% extends 'base.html' %}
+
+{% block title %}Lotes enviados a Alegra{% endblock %}
+
+{% block style %}
+<style>
+  .al-wrap { max-width: 1180px; }
+  .al-table td, .al-table th { vertical-align: middle; }
+  .al-scroll { max-height: min(62vh, 620px); overflow: auto; }
+  .al-scroll thead th { position: sticky; top: 0; z-index: 2; box-shadow: inset 0 -1px 0 #dee2e6; }
+  .al-table tbody tr { cursor: pointer; }
+  .al-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .al-filtros { border: 1px solid #d5dbd9; border-radius: 9px; background: #fafcfb; }
+  .al-resultado { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .al-barra { height: 5px; border-radius: 3px; background: #e4eae8; overflow: hidden; width: 110px; margin-top: 4px; }
+  .al-barra > div { height: 100%; background: #2f7d4f; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3 al-wrap">
+  <div class="d-flex justify-content-between align-items-start flex-wrap" style="gap:8px">
+    <div>
+      <h4 class="mb-0">Lotes enviados a Alegra</h4>
+      <small class="text-muted">Cada vez que revisas documentos se guarda un lote. Ábrelo para seguir enviando o reintentar lo que falló.</small>
+    </div>
+    <a href="{% url 'alegra-dashboard' %}" class="btn btn-sm btn-primary"><i class="fas fa-paper-plane mr-1"></i>Enviar a Alegra</a>
+  </div>
+
+  <form method="get" class="al-filtros p-3 my-3 form-row align-items-end">
+    <div class="col-md-4 mb-2">
+      <label class="small mb-1" for="f-empresa">Empresa</label>
+      <select name="empresa" id="f-empresa" class="form-control form-control-sm" onchange="this.form.submit()">
+        <option value="">Todas</option>
+        {% for e in empresas %}<option value="{{ e.Nit }}" {% if e.Nit == sel_empresa %}selected{% endif %}>{{ e.nombre }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3 mb-2">
+      <label class="small mb-1" for="f-tipo">Qué se envió</label>
+      <select name="tipo" id="f-tipo" class="form-control form-control-sm" onchange="this.form.submit()">
+        <option value="">Todo</option>
+        {% for val, label in tipos %}<option value="{{ val }}" {% if val == sel_tipo %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3 mb-2">
+      <label class="small mb-1" for="f-estado">Estado</label>
+      <select name="estado" id="f-estado" class="form-control form-control-sm" onchange="this.form.submit()">
+        <option value="">Cualquiera</option>
+        {% for val, label in estados %}<option value="{{ val }}" {% if val == sel_estado %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2 mb-2 text-right">
+      {% if sel_empresa or sel_tipo or sel_estado %}
+      <a href="{% url 'alegra-batches-page' %}" class="btn btn-sm btn-link">Quitar filtros</a>
+      {% endif %}
+    </div>
+  </form>
+
+  <div id="lotesAviso"></div>
+
+  <div class="card">
+    <div class="card-header py-2 d-flex justify-content-between align-items-center flex-wrap" style="gap:8px">
+      <strong>{{ page.paginator.count }} lote{{ page.paginator.count|pluralize }}</strong>
+      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="descartarBorradores(null)"
+        title="Borra los lotes que se revisaron pero nunca se enviaron. No toca nada en Alegra.">
+        <i class="fas fa-broom mr-1"></i>Descartar borradores sin enviar
+      </button>
+    </div>
+    <div class="table-responsive al-scroll">
+      <table class="table table-sm table-hover mb-0 al-table">
+        <thead class="thead-light">
+          <tr>
+            <th style="width:70px">Lote</th>
+            <th>Qué</th>
+            <th>Empresa</th>
+            <th style="width:190px">Período</th>
+            <th style="width:120px">Estado</th>
+            <th style="width:170px">Resultado</th>
+            <th style="width:150px">Creado</th>
+            <th style="width:120px"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          {% with b=r.batch %}
+          <tr onclick="window.location='{% url 'alegra-dashboard' %}?lote={{ b.pk }}'">
+            <td class="text-muted">#{{ b.pk }}</td>
+            <td>
+              <div>{{ r.tipo }}</div>
+              {% if r.alcance %}<small class="text-muted">{{ r.alcance }}</small>{% endif %}
+            </td>
+            <td class="small">{{ b.empresa.nombre|truncatechars:34 }}</td>
+            <td class="small">{{ b.fecha_desde|date:"d/m/Y" }} – {{ b.fecha_hasta|date:"d/m/Y" }}</td>
+            <td><span class="badge badge-{{ r.estado_tone }}">{{ r.estado_label }}</span></td>
+            <td class="small al-resultado">
+              {% if r.es_borrador %}
+                <span class="text-muted">Sin enviar · {{ b.total_documents }} doc.</span>
+              {% else %}
+                {{ r.enviados }} de {{ b.total_documents }} en Alegra
+                {% if r.con_error %}<br><span class="text-danger">{{ r.con_error }} sin enviar por error</span>{% endif %}
+                <div class="al-barra"><div style="width:{% widthratio r.enviados b.total_documents 100 %}%"></div></div>
+              {% endif %}
+            </td>
+            <td class="small text-muted">{{ b.created_at|date:"d/m/Y H:i" }}<br>{{ b.created_by.username|default:"—" }}</td>
+            <td class="text-right" style="white-space:nowrap">
+              {% if r.puede_descartar %}
+              <button type="button" class="btn btn-sm btn-link text-muted px-1" onclick="event.stopPropagation(); descartarBorradores({{ b.pk }})"
+                title="Descartar este lote. Solo se puede si nada llegó a Alegra.">Descartar</button>
+              {% endif %}
+              <a href="{% url 'alegra-dashboard' %}?lote={{ b.pk }}" class="btn btn-sm btn-outline-primary" onclick="event.stopPropagation()">Abrir</a>
+            </td>
+          </tr>
+          {% endwith %}
+          {% empty %}
+          <tr><td colspan="8" class="text-center text-muted py-5">
+            {% if sel_empresa or sel_tipo or sel_estado %}
+              Ningún lote coincide con estos filtros.
+            {% else %}
+              Todavía no hay lotes. Se crean al revisar documentos en <a href="{% url 'alegra-dashboard' %}">Enviar a Alegra</a>.
+            {% endif %}
+          </td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if page.has_other_pages %}
+    <div class="card-footer py-2 d-flex justify-content-end align-items-center" style="gap:8px">
+      <small class="text-muted mr-auto">{{ page.start_index }}–{{ page.end_index }} de {{ page.paginator.count }} lotes</small>
+      {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="?{{ filtros_qs }}{% if filtros_qs %}&{% endif %}page={{ page.previous_page_number }}" aria-label="Página anterior"><i class="fas fa-chevron-left"></i></a>{% endif %}
+      <small class="text-muted">Página {{ page.number }} de {{ page.paginator.num_pages }}</small>
+      {% if page.has_next %}<a class="btn btn-sm btn-outline-secondary" href="?{{ filtros_qs }}{% if filtros_qs %}&{% endif %}page={{ page.next_page_number }}" aria-label="Página siguiente"><i class="fas fa-chevron-right"></i></a>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+function descartarBorradores(batchId) {
+  const msg = batchId
+    ? `¿Descartar el lote #${batchId}? Solo se borra si nada llegó a Alegra.`
+    : '¿Descartar todos los borradores que nunca se enviaron? No se toca nada en Alegra.';
+  if (!window.confirm(msg)) return;
+  const body = {};
+  if (batchId) body.batch_id = batchId;
+  const empresa = document.getElementById('f-empresa').value;
+  if (!batchId && empresa) body.empresa = empresa;
+  fetch('{% url "alegra-batch-delete-previews" %}', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': '{{ csrf_token }}' },
+    body: JSON.stringify(body),
+  })
+    .then(r => r.json().then(data => ({ ok: r.ok, data })))
+    .then(({ ok, data }) => {
+      const aviso = document.getElementById('lotesAviso');
+      if (!ok) {
+        aviso.innerHTML = `<div class="alert alert-danger py-2">No se pudo descartar: ${(data.detail || 'error')}</div>`;
+        return;
+      }
+      const borrados = data.deleted || 0;
+      const omitidos = data.skipped || 0;
+      if (!borrados && omitidos) {
+        aviso.innerHTML = '<div class="alert alert-warning py-2">No se descartó: ese lote ya tiene documentos enviados o con error en Alegra.</div>';
+        return;
+      }
+      window.location.reload();
+    });
+}
+</script>
+{% endblock %}

@@ -1,534 +1,460 @@
 {% extends 'base.html' %}
 {% load static %}
 
-{% block title %}Integración Alegra{% endblock %}
+{% block title %}Enviar a Alegra{% endblock %}
 
 {% block style %}
 <style>
-  /* ── Terminal log ── */
+  .al-wrap { max-width: 1180px; color: #1f2d2a; }
+  .al-wrap ::selection { background: #cfe3d8; color: #1f2d2a; }
+  .al-wrap .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .al-wrap :focus-visible { outline: 2px solid #2d4a42; outline-offset: 2px; }
+  .al-wrap .form-control:focus { border-color: #5f8a7e; box-shadow: 0 0 0 .2rem rgba(45,74,66,.18); }
+
+  /* ── Pasos ── */
+  .al-paso { position: relative; padding-left: 46px; }
+  .al-paso + .al-paso { margin-top: 26px; }
+  .al-paso::before {
+    content: ''; position: absolute; left: 15px; top: 38px; bottom: -22px;
+    width: 2px; background: #e1e7e5;
+  }
+  .al-paso:last-of-type::before { display: none; }
+  .al-paso-num {
+    position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: #fff; border: 2px solid #c9d3d0; color: #6c7a76;
+    font-weight: 600; font-size: 14px; transition: background .2s, border-color .2s, color .2s;
+  }
+  .al-paso.is-activo .al-paso-num { background: #2d4a42; border-color: #2d4a42; color: #fff; }
+  .al-paso.is-hecho .al-paso-num { border-color: #2f7d4f; color: #2f7d4f; }
+  .al-paso-titulo { font-size: 1.05rem; font-weight: 600; margin: 5px 0 0; line-height: 1.3; }
+  .al-paso.is-bloqueado .al-paso-titulo { color: #6c7a76; }
+  .al-paso-sub { font-size: .875rem; color: #6c757d; margin: 4px 0 0; }
+
+  .al-panel { border: 1px solid #d5dbd9; border-radius: 9px; background: #fff; }
+  .al-panel-cab { padding: 10px 14px; border-bottom: 1px solid #e6ebe9; }
+  .al-panel-pie { padding: 8px 14px; border-top: 1px solid #e6ebe9; }
+  .al-pager { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+  .al-pager[hidden] { display: none; }
+  /* Tablas que pueden crecer: alto fijo, encabezado visible al desplazar y paginación. */
+  .al-scroll { max-height: min(62vh, 560px); overflow: auto; }
+  .al-scroll.is-corta { max-height: min(48vh, 380px); }
+  .al-scroll thead th { position: sticky; top: 0; z-index: 2; box-shadow: inset 0 -1px 0 #dfe6e4; }
+  .al-label { display: block; font-size: .8rem; font-weight: 600; color: #4d5c58; margin-bottom: 4px; }
+  .al-sub { font-size: .95rem; font-weight: 600; margin: 0 0 4px; }
+
+  /* ── Tipo de documento ── */
+  .al-tipos { display: flex; flex-wrap: wrap; border: 1px solid #c9d3d0; border-radius: 7px; overflow: hidden; }
+  .al-tipo {
+    flex: 1 1 auto; border: 0; background: #fff; color: #33433f; padding: 8px 14px;
+    font-size: .9rem; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    transition: background .15s, color .15s;
+  }
+  .al-tipo + .al-tipo { border-left: 1px solid #c9d3d0; }
+  .al-tipo:hover { background: #f1f5f3; }
+  .al-tipo.is-activo { background: #2d4a42; color: #fff; }
+  .al-tipo:disabled { opacity: .6; cursor: not-allowed; }
+  .al-tipo-ayuda { font-size: .85rem; color: #5d6b67; margin: 6px 0 0; max-width: 75ch; }
+  .al-periodo { display: flex; align-items: center; gap: 6px; }
+  .al-periodo .form-control { min-width: 0; }
+  .al-atajos .btn-link { font-size: .8rem; padding: 0 6px; color: #2d6a5a; }
+
+  /* ── Avisos ── */
+  .al-aviso {
+    border: 1px solid #ecd9a8; background: #fffaf0; border-radius: 8px;
+    padding: 10px 14px; font-size: .875rem; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  }
+  .al-aviso + .al-aviso { margin-top: 8px; }
+  .al-aviso .al-aviso-texto { flex: 1 1 320px; }
+  .al-aviso.is-info { border-color: #cddbe6; background: #f5f9fc; }
+
+  /* ── Filtros (chips) ── */
+  .al-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .al-chip {
+    border: 1px solid #d5dbd9; background: #fff; color: #33433f; border-radius: 999px;
+    padding: 4px 12px; font-size: .85rem; display: inline-flex; align-items: center; gap: 7px;
+    transition: background .15s, border-color .15s;
+  }
+  .al-chip:hover { background: #f4f7f6; }
+  .al-chip[aria-pressed="true"] { background: #2d4a42; border-color: #2d4a42; color: #fff; }
+  .al-chip .al-chip-n { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .al-chip:disabled { opacity: .55; }
+
+  /* ── Estados ── */
+  .al-btn-fila { padding: 1px 10px; font-size: .8rem; white-space: nowrap; }
+  .al-estado { display: inline-flex; align-items: center; gap: 7px; font-size: .82rem; white-space: nowrap; }
+  .al-estado::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #9aa5a2; flex: none; }
+  .al-estado.t-listo::before   { background: #2f7d4f; }
+  .al-estado.t-atencion::before{ background: #c8790b; }
+  .al-estado.t-error::before   { background: #c0392b; }
+  .al-estado.t-alegra::before  { background: #2d6fa3; }
+  .al-estado.t-enviando::before{ background: #2d6fa3; animation: alPulso 1s ease-in-out infinite; }
+  .al-estado.t-error { color: #a5281d; }
+  .al-estado.t-atencion { color: #8a5207; }
+  @keyframes alPulso { 50% { opacity: .25; } }
+
+  /* ── Tabla de documentos ── */
+  .al-docs { font-size: .875rem; }
+  .al-docs thead th { font-size: .75rem; font-weight: 600; color: #5d6b67; border-top: 0; background: #f7f9f8; white-space: nowrap; }
+  .al-docs td { vertical-align: top; padding-top: 9px; padding-bottom: 9px; }
+  .al-fila { cursor: pointer; transition: background .12s; }
+  .al-fila:hover { background: #f6f9f8; }
+  .al-fila.is-enviando { background: #eef5fb; }
+  .al-fila.is-recien { animation: alRecien .9s ease-out; }
+  @keyframes alRecien { from { background: #e3f1e8; } to { background: transparent; } }
+  .al-doc-titulo { font-weight: 500; }
+  .al-doc-tipo { color: #6c7a76; font-weight: 400; }
+  .al-doc-sub { color: #6c757d; font-size: .8rem; }
+  .al-doc-error {
+    color: #a5281d; font-size: .8rem; margin-top: 2px; max-width: 70ch; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
+  }
+  .al-resumen { font-size: .9rem; color: #4d5c58; margin-top: 2px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
+  .al-resumen strong { color: #1f2d2a; font-weight: 600; }
+  .al-doc-hint { color: #2d6a5a; font-size: .8rem; margin-top: 2px; }
+  .al-chev { color: #8a9692; transition: transform .15s, color .15s; }
+  .al-fila:hover .al-chev, .al-fila:focus .al-chev { color: #2d6a5a; transform: translateX(2px); }
+  .al-detalle-que { font-size: .9rem; margin: 0 0 12px; max-width: 75ch; }
+  #docDetalleModal .modal-header { align-items: flex-start; }
+  #docDetalleModal .modal-title { font-size: 1.05rem; overflow-wrap: anywhere; }
+  .al-detalle-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; font-size: .85rem; color: #5d6b67; }
+  .al-detalle-meta .al-valor { font-variant-numeric: tabular-nums; color: #1f2d2a; font-weight: 500; }
+  .al-acciones { display: flex; flex-wrap: wrap; gap: 6px; }
+  .al-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 6px 0 0; font-size: .8rem; }
+  .al-dl dt { font-weight: 500; color: #6c7a76; }
+  .al-dl dd { margin: 0; word-break: break-all; }
+  .al-tecnico-doc { margin-top: 12px; }
+  .al-tecnico-doc > summary, .al-tecnico > summary {
+    cursor: pointer; font-size: .82rem; color: #2d6a5a; width: max-content;
+  }
+  .al-json-tabs { display: flex; gap: 4px; margin: 8px 0 6px; }
+  .al-json-tabs .btn { font-size: .78rem; padding: 2px 10px; }
+  .al-json {
+    background: #f4f7f6; border: 1px solid #e1e7e5; color: #1f2d2a; border-radius: 6px;
+    font-family: SFMono-Regular, Consolas, 'Liberation Mono', monospace; font-size: 12px;
+    padding: 10px 12px; max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-all; margin: 0;
+  }
+  .al-vacio { text-align: center; color: #6c757d; padding: 34px 16px; font-size: .9rem; }
+  .al-cargando td { padding: 0 !important; }
+  .al-esqueleto { height: 14px; border-radius: 4px; background: linear-gradient(90deg, #eef2f1 0%, #f7f9f8 50%, #eef2f1 100%); background-size: 200% 100%; animation: alBrillo 1.2s linear infinite; margin: 14px; }
+  @keyframes alBrillo { to { background-position: -200% 0; } }
+  .is-desactualizado .al-docs { opacity: .5; }
+
+  /* ── Envío ── */
+  .al-envio-texto { font-size: .925rem; max-width: 80ch; margin: 0; }
+  .al-resultado { font-size: .9rem; margin-bottom: 10px; display: flex; align-items: baseline; gap: 8px; }
+  .al-resultado.t-ok { color: #23613d; }
+  .al-resultado.t-mixto { color: #8a5207; }
+  .al-resultado.t-mal { color: #a5281d; }
+  .al-barra { height: 8px; border-radius: 5px; background: #e4eae8; overflow: hidden; }
+  .al-barra > div { height: 100%; background: #2f7d4f; transform-origin: left center; transition: transform .3s ease-out; }
+  .al-tecnico { margin-top: 14px; }
   #logContainer {
-    background: #1a1a2e;
-    color: #d4d4d4;
-    font-family: 'Consolas', 'Monaco', 'Lucida Console', monospace;
-    font-size: 13px;
-    padding: 14px 18px;
-    min-height: 80px;
-    max-height: 340px;
-    overflow-y: auto;
-    line-height: 1.7;
+    margin-top: 8px; background: #f7f9f8; border: 1px solid #e1e7e5; border-radius: 6px;
+    font-family: SFMono-Regular, Consolas, 'Liberation Mono', monospace; font-size: 12px;
+    padding: 10px 12px; max-height: 260px; overflow-y: auto; line-height: 1.65; color: #33433f;
   }
-  #logContainer .log-ts { color: #555; font-size: 11px; user-select: none; margin-right: 6px; }
-  .log-success { color: #4ec9b0; }
-  .log-error   { color: #f44747; }
-  .log-warning { color: #ce9178; }
-  .log-info    { color: #9cdcfe; }
-  .log-loading { color: #c586c0; }
-  .log-label   { color: #dcdcaa; }
-  .log-dim     { color: #666; }
-  #logContainer hr { border-color: #333; margin: 6px 0; }
+  #logContainer:empty::before { content: 'Sin actividad todavía.'; color: #8a9692; }
+  #logContainer .l-ts { color: #8a9692; margin-right: 8px; }
+  #logContainer .l-success { color: #23613d; }
+  #logContainer .l-error { color: #a5281d; }
+  #logContainer .l-warning { color: #8a5207; }
+  #logContainer .l-dim { color: #8a9692; }
 
-  /* ── Metric cards ── */
-  .metric-card { transition: box-shadow .15s, transform .15s; border: none; }
-  .metric-card:hover { transform: translateY(-2px); box-shadow: 0 4px 14px rgba(0,0,0,.12) !important; }
-  .metric-value { font-size: 2rem; font-weight: 700; line-height: 1.1; }
-  .metric-label { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; opacity: .75; margin-top: 4px; }
+  /* ── Avisos flotantes ── */
+  .al-toasts { position: fixed; right: 20px; bottom: 20px; z-index: 1080; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+  .al-toast {
+    background: #1f2d2a; color: #fff; border-radius: 8px; padding: 10px 14px; font-size: .875rem;
+    box-shadow: 0 6px 18px rgba(31,45,42,.22); animation: alToast .25s ease-out;
+  }
+  .al-toast.t-error { background: #8f2419; }
+  @keyframes alToast { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-  /* ── Documents table ── */
-  .doc-row-invalid { background: rgba(220,53,69,.05); }
-  .doc-row-failed  { background: rgba(220,53,69,.08); }
-  .doc-row-sent    { background: rgba(0,123,255,.04); }
-  .doc-row-valid   { background: rgba(40,167,69,.04); }
-  .doc-row-pending { background: rgba(108,117,125,.06); }
-  .doc-row-skipped { background: rgba(255,193,7,.04); }
-  .doc-row-sending {
-    background: rgba(23,162,184,.12) !important;
-    box-shadow: inset 3px 0 0 #17a2b8;
-    animation: sendPulse 1.2s ease-in-out infinite;
-  }
-  @keyframes sendPulse {
-    0%, 100% { background-color: rgba(23,162,184,.08); }
-    50%      { background-color: rgba(23,162,184,.18); }
-  }
-  .doc-row-just-updated {
-    animation: rowFlash .9s ease-out;
-  }
-  @keyframes rowFlash {
-    0%   { background-color: rgba(40,167,69,.28); }
-    100% { background-color: transparent; }
-  }
-  tr.doc-row-failed.doc-row-just-updated {
-    animation-name: rowFlashFail;
-  }
-  @keyframes rowFlashFail {
-    0%   { background-color: rgba(220,53,69,.28); }
-    100% { background-color: transparent; }
-  }
-
-  .send-live-strip {
-    background: linear-gradient(90deg, rgba(23,162,184,.08), rgba(40,167,69,.06));
-    border-bottom: 1px solid #bee5eb;
-    padding: 10px 16px;
-    font-size: .875rem;
-  }
-  .send-live-strip .progress { height: 6px; border-radius: 3px; background: #e9ecef; }
-  .send-live-key {
-    font-family: 'Consolas', monospace;
-    font-size: 12px;
-    background: rgba(255,255,255,.7);
-    padding: 1px 6px;
-    border-radius: 3px;
-  }
-
-  .local-key {
-    font-family: 'Consolas', monospace;
-    font-size: 11.5px;
-    background: #f1f3f5;
-    padding: 2px 6px;
-    border-radius: 3px;
-    max-width: 240px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: inline-block;
-    vertical-align: middle;
-  }
-  .error-inline {
-    font-size: 11.5px;
-    color: #dc3545;
-    max-width: 260px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    display: inline-block;
-    vertical-align: middle;
-  }
-
-  /* ── Doc type tabs ── */
-  .doc-type-btn { flex: 1; border-radius: 0 !important; transition: all .15s; }
-  .doc-type-btn:first-child { border-radius: 4px 0 0 4px !important; }
-  .doc-type-btn:last-child  { border-radius: 0 4px 4px 0 !important; }
-  .doc-type-btn.active {
-    background-color: #33544b !important;
-    color: white !important;
-    border-color: #33544b !important;
-  }
-
-  /* ── Header gradient ── */
-  .alegra-header {
-    background: linear-gradient(135deg, #2d4a42 0%, #1e3330 100%);
-    color: white;
-    border-radius: 10px;
-    padding: 22px 28px;
-    margin-bottom: 22px;
-  }
-  .alegra-header h4 { font-weight: 600; margin-bottom: 4px; }
-  .alegra-header p  { opacity: .75; font-size: .875rem; margin: 0; }
-  .badge-connected {
-    background: rgba(78,201,176,.2);
-    color: #4ec9b0;
-    border: 1px solid rgba(78,201,176,.4);
-    padding: 4px 12px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 500;
-  }
-
-  /* ── Filter buttons ── */
-  .filter-btn { min-width: 76px; font-size: 12px; }
-  .filter-btn.active { font-weight: 600; }
-
-  /* ── History table ── */
-  #historyBody tr { cursor: pointer; transition: background .1s; }
-
-  /* ── JSON viewer ── */
-  .json-viewer {
-    background: #1a1a2e;
-    color: #d4d4d4;
-    font-family: 'Consolas', monospace;
-    font-size: 12px;
-    padding: 14px;
-    border-radius: 6px;
-    max-height: 480px;
-    overflow-y: auto;
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-
-  /* ── Spin animation ── */
+  /* ── Ventanas de reparación (se conservan) ── */
+  .json-viewer { background: #f4f7f6; border: 1px solid #e1e7e5; color: #1f2d2a; font-family: SFMono-Regular, Consolas, monospace; font-size: 12px; padding: 12px; border-radius: 6px; max-height: 420px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .fa-spin-custom { animation: spin .8s linear infinite; display: inline-block; }
 
-  /* ── Card headers ── */
-  .card-header-soft {
-    background: #f8f9fa;
-    border-bottom: 1px solid #e9ecef;
-    font-weight: 600;
-    font-size: .875rem;
-    color: #495057;
+  @media (prefers-reduced-motion: reduce) {
+    .al-wrap *, .al-toast { animation: none !important; transition: none !important; }
   }
-  .card-header-dark {
-    background: #23233a;
-    color: #ccc;
-    font-size: .875rem;
+  @media (max-width: 767.98px) {
+    .al-paso { padding-left: 38px; }
+    .al-paso::before { left: 13px; top: 32px; }
+    .al-paso-num { width: 28px; height: 28px; font-size: 13px; }
+    .al-docs .al-col-id, .al-docs .al-col-fecha { display: none; }
+    .al-docs .al-estado { white-space: normal; font-size: .78rem; }
+    .al-docs th:first-child { width: auto !important; }
+    .al-tipo { flex: 1 1 45%; }
+    .al-tipo + .al-tipo { border-left: 0; }
+    .al-tipos { gap: 1px; background: #c9d3d0; }
   }
-
-  /* ── Progress bar ── */
-  .send-progress { height: 4px; border-radius: 0; transition: width .3s ease; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid py-4" style="max-width:1300px">
+<div class="container-fluid py-3 al-wrap">
 
-  <!-- ─────────── Header ─────────── -->
-  <div class="alegra-header d-flex justify-content-between align-items-center">
+  <div class="d-flex justify-content-between align-items-start flex-wrap mb-3" style="gap:8px">
     <div>
-      <h4><i class="fas fa-sync-alt mr-2"></i>Integración Alegra</h4>
-      <p>Envío directo de documentos contables a Alegra · sin eliminar flujos existentes</p>
+      <h4 class="mb-0">Enviar a Alegra</h4>
+      <small class="text-muted">Lleva recibos, comisiones, GTT, egresos y gastos de caja a la contabilidad de cada empresa en Alegra.</small>
     </div>
-    <div class="d-flex align-items-center" style="gap:8px">
-      <span class="badge-connected"><i class="fas fa-circle mr-1" style="font-size:8px"></i>Activo</span>
-      <a class="btn btn-sm btn-outline-light" href="/accounting/alegra/references">
-        <i class="fas fa-cog mr-1"></i>Configuración
-      </a>
-      <a class="btn btn-sm btn-outline-light" href="/accounting/alegra/webhooks/">
-        <i class="fas fa-plug mr-1"></i>Webhooks
-      </a>
-      <button class="btn btn-sm btn-outline-light" id="btnManualLink" onclick="openManualContactLink()">
-        <i class="fas fa-link mr-1"></i>Enlazar tercero
-      </button>
-
-    </div>
-  </div>
-
-  <!-- ─────────── Config Panel ─────────── -->
-  <div class="card shadow-sm mb-4">
-    <div class="card-header card-header-soft">
-      <i class="fas fa-sliders-h mr-2 text-muted"></i>Configuración del lote
-    </div>
-    <div class="card-body pb-3">
-
-      <div id="formAlert" class="mb-3"></div>
-
-      <!-- Tipo de documento (primera fila) -->
-      <div class="form-group mb-3">
-        <label class="font-weight-bold" style="font-size:.85rem">
-          Tipo de documento <span class="text-danger">*</span>
-        </label>
-        <div class="d-flex flex-wrap" style="gap:0">
-          <button type="button" class="btn btn-outline-secondary doc-type-btn active"
-            data-type="receipt" onclick="selectDocType(this)">
-            <i class="fas fa-receipt mr-1"></i>Recibos de caja
+    <div class="d-flex flex-wrap" style="gap:6px">
+      <a href="{% url 'alegra-batches-page' %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-clock-rotate-left mr-1"></i>Lotes enviados</a>
+      <a href="{% url 'alegra-references' %}" class="btn btn-sm btn-outline-secondary"><i class="fas fa-gear mr-1"></i>Configuración</a>
+      <div class="dropdown">
+        <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">Más</button>
+        <div class="dropdown-menu dropdown-menu-right">
+          <button class="dropdown-item" type="button" onclick="openManualContactLinkWithRef(null, $('#selEmpresa').val())">
+            <i class="fas fa-link fa-fw mr-2 text-muted"></i>Enlazar un tercero a mano
           </button>
-          <button type="button" class="btn btn-outline-secondary doc-type-btn"
-            data-type="commission" onclick="selectDocType(this)">
-            <i class="fas fa-hand-holding-usd mr-1"></i>Comisiones
-          </button>
-          <button type="button" class="btn btn-outline-secondary doc-type-btn"
-            data-type="gtt" onclick="selectDocType(this)">
-            <i class="fas fa-comments-dollar mr-1"></i>GTT
-          </button>
-          <button type="button" class="btn btn-outline-secondary doc-type-btn"
-            data-type="expense" onclick="selectDocType(this)">
-            <i class="fas fa-money-check-alt mr-1"></i>Egresos
-          </button>
-          <button type="button" class="btn btn-outline-secondary doc-type-btn"
-            data-type="caja" onclick="selectDocType(this)">
-            <i class="fas fa-cash-register mr-1"></i>Caja efectivo
-          </button>
-        </div>
-        <small class="text-muted d-block mt-1" id="receiptDocHint" style="display:none">
-          Recibos del proyecto en el rango de fechas. Configura en
-          <a href="/accounting/alegra/references">Referencias → Recibos</a>.
-        </small>
-        <small class="text-muted d-block mt-1" id="gttDocHint" style="display:none">
-          GTT aprobados del proyecto en el rango de fechas; cada línea se envía como
-          <a href="https://developer.alegra.com/reference/post_bills" target="_blank" rel="noopener">documento soporte</a>
-          (Colombia). Configura numeración en <a href="/accounting/alegra/references">Referencias → GTT</a>.
-        </small>
-        <small class="text-muted d-block mt-1" id="commissionDocHint" style="display:none">
-          Externos → <a href="https://developer.alegra.com/reference/post_bills" target="_blank" rel="noopener">documento soporte</a>;
-          internos → journal (débito comisión / crédito CxP). Solo asesores con
-          <strong>empresa contable</strong> igual a la empresa del lote (admin asesores).
-          Configura en <a href="/accounting/alegra/references">Referencias → Comisiones</a>.
-        </small>
-        <small class="text-muted d-block mt-1" id="expenseDocHint" style="display:none">
-          Pagos, anticipos y transferencias de la empresa en el rango de fechas.
-        </small>
-        <small class="text-muted d-block mt-1" id="cajaDocHint" style="display:none">
-          Gastos de caja en estado <strong>Revisado</strong>, <strong>Reembolso</strong> o <strong>Legalizado</strong> de la caja seleccionada.
-          Por gasto: factura electrónica o cuenta de cobro (<code>POST /bills</code>).
-          El journal de cierre se arma <strong>automáticamente</strong> cuando todos los bills del lote estén enviados
-          (cuentas CxP y documentos asociados) y luego se envía al final.
-          Configura en <a href="/accounting/alegra/references">Referencias → Caja efectivo</a>.
-        </small>
-      </div>
-
-      <!-- Campos según tipo (segunda fila) -->
-      <div class="form-row mb-3" id="docTypeFieldsRow">
-        <div class="col-md-5" id="empresaFieldWrap">
-          <label class="font-weight-bold" style="font-size:.85rem">
-            Empresa <span class="text-danger">*</span>
-          </label>
-          <select class="form-control" id="selEmpresa" onchange="onEmpresaChange()">
-            <option value="">— Seleccionar empresa —</option>
-            {% for e in empresas %}
-            <option value="{{ e.Nit }}">{{ e.nombre }}</option>
-            {% endfor %}
-          </select>
-          <small class="text-muted">Solo empresas habilitadas en Alegra</small>
-        </div>
-        <div class="col-md-5" id="projFieldWrap">
-          <label class="font-weight-bold" style="font-size:.85rem">
-            Proyecto <span id="proyectoRequired" class="text-danger">*</span>
-          </label>
-          <select class="form-control" id="selProyecto">
-            <option value="">— Seleccionar proyecto —</option>
-            {% for p in proyectos %}
-            <option value="{{ p.proyecto }}">{{ p.proyecto }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="col-md-5" id="cajaFieldWrap" style="display:none">
-          <label class="font-weight-bold" style="font-size:.85rem">
-            Caja efectivo <span class="text-danger">*</span>
-          </label>
-          <select class="form-control" id="selCaja">
-            <option value="">— Seleccionar caja —</option>
-          </select>
-          <small class="text-muted">Gastos revisados o legalizados de esta caja</small>
+          <a class="dropdown-item" href="{% url 'alegra-webhooks-console' %}"><i class="fas fa-plug fa-fw mr-2 text-muted"></i>Webhooks</a>
+          <a class="dropdown-item" href="{% url 'alegra-oauth-connections' %}"><i class="fas fa-key fa-fw mr-2 text-muted"></i>Conexiones de Alegra</a>
         </div>
       </div>
-
-      <!-- Fechas + acciones -->
-      <div class="form-row align-items-end">
-        <div class="col-md-2">
-          <label class="font-weight-bold" style="font-size:.85rem">Fecha desde <span class="text-danger">*</span></label>
-          <input type="date" class="form-control" id="fechaDesde">
-        </div>
-        <div class="col-md-2">
-          <label class="font-weight-bold" style="font-size:.85rem">Fecha hasta <span class="text-danger">*</span></label>
-          <input type="date" class="form-control" id="fechaHasta">
-        </div>
-        <div class="col-md-4 mt-2 mt-md-0">
-          <div class="d-flex" style="gap:8px">
-            <button class="btn btn-primary flex-grow-1" id="btnPreview" onclick="doPreview()">
-              <i class="fas fa-eye mr-1"></i>Vista previa
-            </button>
-            <button class="btn btn-success flex-grow-1" id="btnSend" onclick="confirmSend()" disabled>
-              <i class="fas fa-paper-plane mr-1"></i>Enviar a Alegra
-            </button>
-          </div>
-        </div>
-      </div>
-
     </div>
   </div>
 
-  <!-- ─────────── Results Zone (hidden until first operation) ─────────── -->
-  <div id="resultsZone" style="display:none">
-
-    <!-- Metric Cards -->
-    <div class="row mb-4" id="metricCards">
-      <div class="col-6 col-md-3 mb-3">
-        <div class="card metric-card shadow-sm h-100" style="border-left:4px solid #6c757d">
-          <div class="card-body py-3 text-center">
-            <div class="metric-value text-dark" id="metricTotal">0</div>
-            <div class="metric-label text-muted">Total documentos</div>
-          </div>
-        </div>
-      </div>
-      <div class="col-6 col-md-3 mb-3">
-        <div class="card metric-card shadow-sm h-100" style="border-left:4px solid #28a745">
-          <div class="card-body py-3 text-center">
-            <div class="metric-value text-success" id="metricOk">0</div>
-            <div class="metric-label text-muted" id="metricOkLabel">Válidos</div>
-          </div>
-        </div>
-      </div>
-      <div class="col-6 col-md-3 mb-3">
-        <div class="card metric-card shadow-sm h-100" style="border-left:4px solid #dc3545">
-          <div class="card-body py-3 text-center">
-            <div class="metric-value text-danger" id="metricErr">0</div>
-            <div class="metric-label text-muted" id="metricErrLabel">Inválidos</div>
-          </div>
-        </div>
-      </div>
-      <div class="col-6 col-md-3 mb-3">
-        <div class="card metric-card shadow-sm h-100" style="border-left:4px solid #ffc107">
-          <div class="card-body py-3 text-center">
-            <div class="metric-value text-warning" id="metricSkipped">0</div>
-            <div class="metric-label text-muted">Omitidos</div>
-          </div>
-        </div>
-      </div>
+  <!-- ─────────── Paso 1 · Qué vas a enviar ─────────── -->
+  <section class="al-paso is-activo" id="paso1" aria-labelledby="paso1Titulo">
+    <div class="al-paso-num" aria-hidden="true">1</div>
+    <h2 class="al-paso-titulo" id="paso1Titulo">Qué vas a enviar</h2>
+    <div class="al-resumen" id="paso1Resumen" style="display:none">
+      <span id="paso1ResumenTexto"></span>
+      <button type="button" class="btn btn-sm btn-link px-1" id="btnCambiarPaso1" onclick="abrirPaso1()">Cambiar</button>
     </div>
+    <div class="al-panel p-3 mt-2" id="paso1Panel">
+      <fieldset id="formPaso1" class="m-0 p-0 border-0">
+        <div id="formAlert"></div>
 
-    <!-- Log Panel -->
-    <div class="card shadow-sm mb-4">
-      <div class="card-header card-header-dark d-flex justify-content-between align-items-center">
-        <span><i class="fas fa-terminal mr-2"></i>Registro de operación</span>
-        <div style="display:flex;gap:6px;align-items:center">
-          <span id="logBatchBadge" style="display:none"></span>
-          <button class="btn btn-sm" style="color:#888;background:transparent;border:1px solid #444;padding:2px 10px"
-            onclick="clearLog()" title="Limpiar">
-            <i class="fas fa-trash-alt" style="font-size:11px"></i>
+        <div class="mb-3">
+          <span class="al-label" id="tipoLabel">Documentos</span>
+          <div class="al-tipos" role="radiogroup" aria-labelledby="tipoLabel">
+            <button type="button" role="radio" aria-checked="true" class="al-tipo is-activo" data-type="receipt" onclick="selectDocType(this)"><i class="fas fa-receipt" aria-hidden="true"></i>Recibos de caja</button>
+            <button type="button" role="radio" aria-checked="false" class="al-tipo" data-type="commission" onclick="selectDocType(this)"><i class="fas fa-hand-holding-dollar" aria-hidden="true"></i>Comisiones</button>
+            <button type="button" role="radio" aria-checked="false" class="al-tipo" data-type="gtt" onclick="selectDocType(this)"><i class="fas fa-comments-dollar" aria-hidden="true"></i>GTT</button>
+            <button type="button" role="radio" aria-checked="false" class="al-tipo" data-type="expense" onclick="selectDocType(this)"><i class="fas fa-money-check-dollar" aria-hidden="true"></i>Egresos</button>
+            <button type="button" role="radio" aria-checked="false" class="al-tipo" data-type="caja" onclick="selectDocType(this)"><i class="fas fa-cash-register" aria-hidden="true"></i>Caja efectivo</button>
+          </div>
+          <p class="al-tipo-ayuda" id="tipoAyuda"></p>
+        </div>
+
+        <div class="form-row">
+          <div class="col-lg-4 col-md-6 mb-2">
+            <label class="al-label" for="selEmpresa">Empresa</label>
+            <select class="form-control form-control-sm" id="selEmpresa" onchange="onEmpresaChange()">
+              <option value="">Elige la empresa…</option>
+              {% for e in empresas %}
+              <option value="{{ e.Nit }}" data-credenciales="{{ e.tiene_credenciales|yesno:'1,0' }}">{{ e.nombre }}{% if not e.tiene_credenciales %} (sin credenciales){% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-lg-3 col-md-6 mb-2" id="projFieldWrap">
+            <label class="al-label" for="selProyecto">Proyecto</label>
+            <select class="form-control form-control-sm" id="selProyecto" onchange="markStale()">
+              <option value="">Elige el proyecto…</option>
+              {% for p in proyectos %}
+              <option value="{{ p.proyecto }}">{{ p.proyecto }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-lg-3 col-md-6 mb-2" id="cajaFieldWrap" style="display:none">
+            <label class="al-label" for="selCaja">Caja</label>
+            <select class="form-control form-control-sm" id="selCaja" onchange="markStale()">
+              <option value="">Elige primero la empresa</option>
+            </select>
+          </div>
+          <div class="col-lg-5 col-md-12 mb-2">
+            <span class="al-label" id="periodoLabel">Período</span>
+            <div class="al-periodo" role="group" aria-labelledby="periodoLabel">
+              <input type="date" class="form-control form-control-sm" id="fechaDesde" aria-label="Desde" onchange="markStale()">
+              <span class="text-muted small">a</span>
+              <input type="date" class="form-control form-control-sm" id="fechaHasta" aria-label="Hasta" onchange="markStale()">
+            </div>
+            <div class="al-atajos mt-1">
+              <button type="button" class="btn btn-link" onclick="setPeriodo('este')">Este mes</button>
+              <button type="button" class="btn btn-link" onclick="setPeriodo('pasado')">Mes pasado</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="d-flex align-items-center flex-wrap mt-1" style="gap:10px">
+          <small id="empresaSinCredenciales" class="text-danger mr-auto" style="display:none">
+            Esta empresa no tiene credenciales de Alegra: puedes revisar los documentos, pero no enviarlos.
+          </small>
+          <button type="button" class="btn btn-primary ml-auto" id="btnPreview" onclick="doPreview()">
+            Revisar documentos
           </button>
         </div>
+      </fieldset>
+    </div>
+  </section>
+
+  <!-- ─────────── Paso 2 · Revisar ─────────── -->
+  <section class="al-paso is-bloqueado" id="paso2" aria-labelledby="paso2Titulo">
+    <div class="al-paso-num" aria-hidden="true">2</div>
+    <div class="d-flex justify-content-between align-items-baseline flex-wrap" style="gap:6px">
+      <h2 class="al-paso-titulo" id="paso2Titulo">Revisa antes de enviar</h2>
+      <small class="text-muted" id="loteMeta"></small>
+    </div>
+    <p class="al-paso-sub" id="paso2Vacio">Elige qué enviar y pulsa «Revisar documentos». En este paso no se manda nada a Alegra.</p>
+
+    <div id="paso2Cuerpo" style="display:none">
+      <div id="avisoDesactualizado" class="al-aviso mt-2" style="display:none" role="status">
+        <span class="al-aviso-texto">Cambiaste lo que vas a enviar, así que esta revisión ya no corresponde.</span>
+        <button type="button" class="btn btn-sm btn-primary" onclick="doPreview()">Revisar de nuevo</button>
       </div>
-      <div id="logContainer"></div>
-      <!-- send progress bar (hidden) -->
-      <div id="sendProgressBar" style="display:none">
-        <div class="progress send-progress">
-          <div class="progress-bar progress-bar-striped progress-bar-animated bg-success"
-            id="sendProgressFill" role="progressbar" style="width:0%"></div>
+      <div id="avisosLote" class="mt-2"></div>
+
+      <div class="al-panel mt-2" id="docsPanel">
+        <div class="al-panel-cab d-flex flex-wrap align-items-center" style="gap:8px">
+          <div class="al-chips" id="docsChips" role="group" aria-label="Filtrar documentos"></div>
+          <button type="button" class="btn btn-sm btn-link ml-auto px-1" id="btnRevisarDeNuevo" onclick="doPreview()"
+            title="Vuelve a buscar los documentos del período con la configuración actual">
+            <i class="fas fa-rotate mr-1" aria-hidden="true"></i>Revisar de nuevo
+          </button>
         </div>
-        <div id="sendProgressLabel" class="text-muted text-center py-1" style="font-size:11px;background:#f8f9fa"></div>
-      </div>
-      <!-- contact sync progress bar (hidden) -->
-      <div id="contactProgressBar" style="display:none">
-        <div class="progress send-progress">
-          <div class="progress-bar progress-bar-striped progress-bar-animated bg-info"
-            id="contactProgressFill" role="progressbar" style="width:0%"></div>
+        <div class="table-responsive al-scroll" id="docsScroll">
+          <table class="table table-sm mb-0 al-docs">
+            <thead>
+              <tr>
+                <th style="width:170px">Estado</th>
+                <th class="al-col-fecha" style="width:96px">Fecha</th>
+                <th>Documento</th>
+                <th class="num" style="width:130px">Valor</th>
+                <th class="al-col-id text-center" style="width:96px">Id en Alegra</th>
+                <th style="width:104px"><span class="sr-only">Acción</span></th>
+                <th style="width:34px"><span class="sr-only">Detalle</span></th>
+              </tr>
+            </thead>
+            <tbody id="docsBody"></tbody>
+          </table>
+        </div>
+<div class="al-panel-pie al-pager" id="docsPager" hidden>
+          <small class="text-muted mr-auto" id="docsPageLabel"></small>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="docsPrev" aria-label="Página anterior"><i class="fas fa-chevron-left"></i></button>
+          <small class="text-muted" id="docsPageNum"></small>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="docsNext" aria-label="Página siguiente"><i class="fas fa-chevron-right"></i></button>
         </div>
       </div>
     </div>
+  </section>
 
-    <!-- Caja journal bill picker -->
-    <div class="card shadow-sm mb-4" id="cajaJournalPickerCard" style="display:none">
-      <div class="card-header card-header-soft d-flex justify-content-between align-items-center flex-wrap" style="gap:8px">
-        <span>
-          <i class="fas fa-balance-scale mr-2 text-muted"></i>Armar journal de caja
-          <span class="badge badge-secondary ml-1" id="cajaJournalPickerCount">0</span>
-        </span>
-        <small class="text-muted">Elige bills ya enviados. Los usados en un journal exitoso quedan bloqueados.</small>
+  <!-- ─────────── Paso 3 · Enviar ─────────── -->
+  <section class="al-paso is-bloqueado" id="paso3" aria-labelledby="paso3Titulo">
+    <div class="al-paso-num" aria-hidden="true">3</div>
+    <h2 class="al-paso-titulo" id="paso3Titulo">Enviar a Alegra</h2>
+    <p class="al-paso-sub" id="paso3Vacio">Cuando revises los documentos, aquí verás cuántos se enviarán.</p>
+
+    <div id="paso3Cuerpo" style="display:none">
+      <div class="al-panel p-3 mt-2">
+        <div id="envioResultado"></div>
+        <div id="envioEstado"></div>
+        <div id="envioProgreso" style="display:none">
+          <div class="d-flex justify-content-between align-items-baseline mb-1" style="gap:12px">
+            <span id="envioTexto" class="small text-truncate" aria-live="polite">Preparando envío…</span>
+            <strong id="envioContador" class="small" style="font-variant-numeric:tabular-nums;white-space:nowrap">0 de 0</strong>
+          </div>
+          <div class="al-barra" role="progressbar" aria-labelledby="envioTexto" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="envioBarraWrap">
+            <div id="envioBarra" style="transform:scaleX(0)"></div>
+          </div>
+          <div class="d-flex justify-content-between align-items-center mt-2" style="gap:10px">
+            <small id="envioParcial" class="text-muted"></small>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnDetener" onclick="detenerEnvio()">Detener</button>
+          </div>
+        </div>
       </div>
-      <div class="card-body py-2">
+
+      <div class="al-panel p-3 mt-3" id="cierreCaja" style="display:none">
+        <h3 class="al-sub">Asiento de cierre de caja</h3>
+        <p class="small text-muted mb-2" style="max-width:75ch">
+          Elige los gastos ya enviados que cierra este asiento. Los que ya están en otro asiento no se pueden elegir.
+          Al armarlo aparece en la lista como un documento más, listo para enviar.
+        </p>
         <div class="d-flex align-items-center flex-wrap mb-2" style="gap:12px">
           <div class="custom-control custom-checkbox">
             <input type="checkbox" class="custom-control-input" id="cajaJournalSelectAll" onchange="toggleCajaJournalSelectAll(this)">
-            <label class="custom-control-label" for="cajaJournalSelectAll">Seleccionar todo (disponibles)</label>
+            <label class="custom-control-label small" for="cajaJournalSelectAll">Todos los disponibles</label>
           </div>
-          <span class="text-muted" style="font-size:.85rem" id="cajaJournalSelectedLabel">0 seleccionados</span>
-          <span class="text-warning" style="font-size:.8rem;display:none" id="cajaJournalWarn40">
-            Más de 40 bills: Alegra puede rechazar el journal por límite de asociaciones.
-          </span>
+          <small class="text-muted" id="cajaJournalSelectedLabel">0 elegidos</small>
+          <small class="text-warning" id="cajaJournalWarn40" style="display:none">Con más de 40 gastos Alegra puede rechazar el asiento.</small>
           <button type="button" class="btn btn-sm btn-primary ml-auto" id="btnBuildCajaJournal" onclick="buildCajaJournalFromSelection()" disabled>
-            <i class="fas fa-file-invoice-dollar mr-1"></i>Armar journal
+            Armar asiento de cierre
           </button>
         </div>
-        <div class="table-responsive" style="max-height:320px;overflow-y:auto">
-          <table class="table table-sm table-hover mb-0">
-            <thead class="thead-light">
+        <div class="table-responsive al-scroll is-corta border rounded" id="cajaJournalScroll">
+          <table class="table table-sm mb-0 al-docs">
+            <thead>
               <tr>
-                <th style="width:36px"></th>
-                <th style="width:110px">Fecha</th>
+                <th style="width:36px"><span class="sr-only">Elegir</span></th>
+                <th style="width:100px">Fecha</th>
                 <th>Tercero</th>
-                <th style="width:110px" class="text-right">Valor</th>
-                <th style="width:90px">Bill ID</th>
-                <th style="width:180px">Estado</th>
+                <th class="num" style="width:130px">Valor</th>
+                <th class="text-center" style="width:100px">Id en Alegra</th>
+                <th style="width:170px">Disponible</th>
               </tr>
             </thead>
-            <tbody id="cajaJournalPickerBody">
-              <tr><td colspan="6" class="text-center text-muted py-3">Sin bills enviados aún</td></tr>
-            </tbody>
+            <tbody id="cajaJournalPickerBody"></tbody>
           </table>
         </div>
+        <div class="al-pager mt-2" id="cajaJournalPager" hidden>
+          <small class="text-muted mr-auto" id="cajaJournalPageLabel"></small>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="cajaJournalPrev" aria-label="Página anterior"><i class="fas fa-chevron-left"></i></button>
+          <small class="text-muted" id="cajaJournalPageNum"></small>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="cajaJournalNext" aria-label="Página siguiente"><i class="fas fa-chevron-right"></i></button>
+        </div>
       </div>
-    </div>
 
-    <!-- Documents Table -->
-    <div class="card shadow-sm mb-4">
-      <div class="card-header card-header-soft d-flex justify-content-between align-items-center">
-        <span>
-          <i class="fas fa-file-invoice mr-2 text-muted"></i>Documentos
-          <span class="badge badge-secondary ml-1" id="docsCount">0</span>
-        </span>
-        <div class="btn-group btn-group-sm">
-          <button class="btn btn-outline-secondary filter-btn active" data-filter="all" onclick="filterDocs(this)">Todos</button>
-          <button class="btn btn-outline-success filter-btn" data-filter="valid" onclick="filterDocs(this)">Válidos</button>
-          <button class="btn btn-outline-danger filter-btn" data-filter="invalid" onclick="filterDocs(this)">Inválidos</button>
-          <button class="btn btn-outline-primary filter-btn" data-filter="sent" onclick="filterDocs(this)">Enviados</button>
-          <button class="btn btn-outline-danger filter-btn" data-filter="failed" onclick="filterDocs(this)">Fallidos</button>
-          <button class="btn btn-outline-warning filter-btn" data-filter="skipped" onclick="filterDocs(this)">Omitidos</button>
-        </div>
-      </div>
-      <div id="sendLiveStrip" class="send-live-strip" style="display:none">
-        <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap:8px">
-          <div>
-            <i class="fas fa-paper-plane text-info mr-1 fa-spin-custom" id="sendLiveIcon"></i>
-            <span id="sendLiveText">Enviando…</span>
-          </div>
-          <strong id="sendLiveCounter" class="text-info">0 / 0</strong>
-        </div>
-        <div class="progress mt-2">
-          <div class="progress-bar progress-bar-striped progress-bar-animated bg-success"
-            id="sendLiveFill" role="progressbar" style="width:0%"></div>
-        </div>
-      </div>
-      <div class="table-responsive" style="max-height:520px;overflow-y:auto" id="docsTableWrap">
-        <table class="table table-sm table-hover mb-0" id="docsTable">
-          <thead class="thead-light">
-            <tr>
-              <th style="width:95px">Estado</th>
-              <th style="width:110px">Tipo</th>
-              <th style="width:95px">Fecha</th>
-              <th>Tercero / detalle</th>
-              <th style="width:110px" class="text-right">Valor</th>
-              <th style="width:130px">Clave</th>
-              <th style="width:90px">ID Alegra</th>
-              <th>Error / Info</th>
-              <th style="width:140px" class="text-center">Acciones</th>
-            </tr>
-          </thead>
-          <tbody id="docsBody">
-          </tbody>
-        </table>
-      </div>
-      <div class="card-footer d-flex justify-content-between align-items-center py-2" style="gap:10px">
-        <div id="docsFooter" class="text-muted" style="font-size:.8rem;display:none"></div>
-        <div class="d-flex align-items-center" style="gap:8px">
-          <button class="btn btn-sm btn-outline-primary" onclick="bulkCreateMissingContacts()" title="Crea contactos faltantes en Alegra a partir de los errores del lote">
-            <i class="fas fa-user-plus mr-1"></i>Crear terceros faltantes
-          </button>
-          <button class="btn btn-sm btn-outline-warning" onclick="showMissingInAlegra()" title="Muestra terceros que no existen en Alegra (sin duplicados)">
-            <i class="fas fa-exclamation-triangle mr-1"></i>No existen en Alegra
-          </button>
-        </div>
-        <div class="d-flex align-items-center" style="gap:8px">
-          <button class="btn btn-sm btn-outline-secondary" id="docsPrev" onclick="docsGo(-1)" disabled>←</button>
-          <small class="text-muted" id="docsPageLabel" style="font-size:.85rem">—</small>
-          <button class="btn btn-sm btn-outline-secondary" id="docsNext" onclick="docsGo(1)" disabled>→</button>
-        </div>
-      </div>
+      <details class="al-tecnico">
+        <summary>Registro técnico</summary>
+        <div id="logContainer" role="log" aria-live="off"></div>
+      </details>
     </div>
+  </section>
 
-  </div><!-- /resultsZone -->
-
-  <!-- ─────────── Unmatched contacts panel ─────────── -->
-  <div class="card shadow-sm mb-4" id="unmatchedPanel" style="display:none">
-    <div class="card-header card-header-soft d-flex justify-content-between align-items-center">
-      <span>
-        <i class="fas fa-user-times mr-2 text-warning"></i>Terceros sin contacto en Alegra
-        <span class="badge badge-warning ml-1" id="unmatchedCount">0</span>
-      </span>
-      <small class="text-muted">Créalos en Alegra con el mismo número de identificación y vuelve a sincronizar</small>
-    </div>
-    <div class="table-responsive" style="max-height:300px;overflow-y:auto">
-      <table class="table table-sm mb-0">
-        <thead class="thead-light">
-          <tr>
-            <th style="width:150px">Identificación</th>
-            <th>Nombre</th>
-            <th style="width:120px">Tipo</th>
-            <th style="width:120px" class="text-center">Enlazar</th>
-          </tr>
-        </thead>
-        <tbody id="unmatchedBody"></tbody>
-      </table>
+  <!-- ─────────── Confirmar envío ─────────── -->
+  <div class="modal fade" id="confirmSendModal" tabindex="-1" role="dialog" aria-labelledby="confirmSendTitulo">
+    <div class="modal-dialog" role="document">
+      <div class="modal-content">
+        <div class="modal-header border-bottom-0 pb-1">
+          <h5 class="modal-title" id="confirmSendTitulo" style="font-size:1.05rem">¿Enviar a Alegra?</h5>
+          <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button>
+        </div>
+        <div class="modal-body pt-1">
+          <div id="confirmSendDetails"></div>
+          <p class="small text-muted mt-3 mb-0">
+            Lo que llegue a Alegra queda registrado allá. Si alguno falla, se sigue con los demás y lo puedes reintentar después.
+          </p>
+        </div>
+        <div class="modal-footer border-top-0">
+          <button type="button" class="btn btn-outline-secondary" data-dismiss="modal">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="btnConfirmSend" onclick="onConfirmSend()">Enviar</button>
+        </div>
+      </div>
     </div>
   </div>
 
+  <!-- ─────────── Detalle de un documento ─────────── -->
+  <div class="modal fade" id="docDetalleModal" tabindex="-1" role="dialog" aria-labelledby="docDetalleTitulo">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable" role="document">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div style="min-width:0">
+            <h5 class="modal-title" id="docDetalleTitulo"></h5>
+            <div class="al-detalle-meta" id="docDetalleMeta"></div>
+          </div>
+          <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button>
+        </div>
+        <div class="modal-body" id="docDetalleBody"></div>
+        <div class="modal-footer" id="docDetallePie"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="al-toasts" id="alToasts" aria-live="polite" aria-atomic="false"></div>
+
+  <!-- ─────────── Ventanas de reparación ─────────── -->
   <!-- ─────────── Manual link modal ─────────── -->
   <div class="modal fade" id="linkContactModal" tabindex="-1" role="dialog">
     <div class="modal-dialog" role="document">
@@ -618,7 +544,7 @@
             Los siguientes terceros aparecen en documentos del lote y <strong>no existen en Alegra</strong>.
             Créalos primero (evita duplicados) y luego vuelve a intentar.
           </div>
-          <div class="table-responsive" style="max-height:380px;overflow-y:auto">
+          <div class="table-responsive al-scroll is-corta border rounded" id="missingScroll">
             <table class="table table-sm mb-0">
               <thead class="thead-light">
                 <tr>
@@ -633,6 +559,12 @@
               </tbody>
             </table>
           </div>
+          <div class="al-pager mt-2" id="missingPager" hidden>
+          <small class="text-muted mr-auto" id="missingPageLabel"></small>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="missingPrev" aria-label="Página anterior"><i class="fas fa-chevron-left"></i></button>
+          <small class="text-muted" id="missingPageNum"></small>
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="missingNext" aria-label="Página siguiente"><i class="fas fa-chevron-right"></i></button>
+        </div>
         </div>
         <div class="modal-footer">
           <button class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Cerrar</button>
@@ -640,145 +572,6 @@
       </div>
     </div>
   </div>
-
-  <!-- ─────────── Batch History ─────────── -->
-  <div class="card shadow-sm">
-    <div class="card-header card-header-soft d-flex justify-content-between align-items-center">
-      <span><i class="fas fa-history mr-2 text-muted"></i>Lotes recientes</span>
-      <div class="d-flex align-items-center" style="gap:6px">
-        <button class="btn btn-sm btn-outline-danger" onclick="deletePreviewBatches()" title="Elimina lotes en vista previa o abandonados sin envíos reales a Alegra">
-          <i class="fas fa-trash-alt mr-1"></i>Limpiar vistas previa
-        </button>
-        <button class="btn btn-sm btn-outline-secondary" onclick="loadHistory()">
-          <i class="fas fa-sync-alt mr-1"></i>Actualizar
-        </button>
-      </div>
-    </div>
-    <div class="table-responsive" style="max-height:360px;overflow-y:auto">
-      <table class="table table-sm table-hover mb-0">
-        <thead class="thead-light">
-          <tr>
-            <th style="width:48px">#</th>
-            <th>Empresa</th>
-            <th>Proyecto</th>
-            <th style="width:130px">Tipo</th>
-            <th style="width:180px">Período</th>
-            <th style="width:108px">Estado</th>
-            <th class="text-center" style="width:56px">Total</th>
-            <th class="text-center" style="width:66px" title="Enviados (intentos)"><i class="fas fa-paper-plane text-primary"></i></th>
-            <th class="text-center" style="width:56px" title="OK en Alegra"><i class="fas fa-check text-success"></i></th>
-            <th class="text-center" style="width:56px" title="Enviados con error"><i class="fas fa-times text-danger"></i></th>
-            <th style="width:120px">Usuario</th>
-            <th style="width:130px">Fecha</th>
-            <th style="width:56px" class="text-center">Ver</th>
-          </tr>
-        </thead>
-        <tbody id="historyBody">
-          <tr>
-            <td colspan="13" class="text-center text-muted py-3">
-              <i class="fas fa-spinner fa-spin mr-2"></i>Cargando historial...
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="card-footer d-flex justify-content-end align-items-center py-2" style="gap:8px">
-      <button class="btn btn-sm btn-outline-secondary" id="histPrev" onclick="histGo(-1)" disabled>←</button>
-      <small class="text-muted" id="histPageLabel" style="font-size:.85rem">—</small>
-      <button class="btn btn-sm btn-outline-secondary" id="histNext" onclick="histGo(1)" disabled>→</button>
-    </div>
-  </div>
-
-</div><!-- /container -->
-
-<!-- ─────────── Detail Modal ─────────── -->
-<div class="modal fade" id="detailModal" tabindex="-1" role="dialog">
-  <div class="modal-dialog modal-lg" role="document">
-    <div class="modal-content">
-      <div class="modal-header" style="background:#2d4a42;color:white;border:none">
-        <h6 class="modal-title mb-0" id="detailModalTitle">
-          <i class="fas fa-file-code mr-2"></i>Detalle del documento
-        </h6>
-        <button type="button" class="close text-white" data-dismiss="modal" style="opacity:.7">
-          <span>&times;</span>
-        </button>
-      </div>
-      <div class="modal-body pt-3">
-        <ul class="nav nav-tabs mb-3" id="detailTabs">
-          <li class="nav-item">
-            <a class="nav-link" id="tabErrorLink" data-toggle="tab" href="#tabError">
-              <i class="fas fa-exclamation-circle text-danger mr-1"></i>Error
-            </a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link" id="tabLocalLink" data-toggle="tab" href="#tabLocal">
-              <i class="fas fa-landmark text-muted mr-1"></i>Andinasoft
-            </a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link" id="tabPayloadLink" data-toggle="tab" href="#tabPayload">
-              <i class="fas fa-code text-muted mr-1"></i>Payload
-            </a>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link" id="tabResponseLink" data-toggle="tab" href="#tabResponse">
-              <i class="fas fa-reply text-muted mr-1"></i>Respuesta Alegra
-            </a>
-          </li>
-        </ul>
-        <div class="tab-content">
-          <div class="tab-pane" id="tabError">
-            <div id="detailError" class="json-viewer"></div>
-            <div id="detailContactLinkWrap" class="mt-2" style="display:none">
-              <button type="button" class="btn btn-sm btn-outline-success" id="btnDetailContactLink"
-                onclick="openManualContactLinkFromCurrentDoc()">
-                <i class="fas fa-link mr-1"></i>Enlazar contacto manualmente
-              </button>
-            </div>
-          </div>
-          <div class="tab-pane" id="tabLocal">
-            <div id="detailLocal" class="json-viewer"></div>
-          </div>
-          <div class="tab-pane" id="tabPayload">
-            <div id="detailPayload" class="json-viewer"></div>
-          </div>
-          <div class="tab-pane" id="tabResponse">
-            <div id="detailResponse" class="json-viewer"></div>
-          </div>
-        </div>
-      </div>
-      <div class="modal-footer border-top-0 pt-0">
-        <small class="text-muted mr-auto" id="detailLocalKey"></small>
-        <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ─────────── Confirm Send Modal ─────────── -->
-<div class="modal fade" id="confirmSendModal" tabindex="-1" role="dialog">
-  <div class="modal-dialog" role="document">
-    <div class="modal-content">
-      <div class="modal-header border-bottom-0">
-        <h6 class="modal-title"><i class="fas fa-paper-plane mr-2 text-success"></i>Confirmar envío a Alegra</h6>
-        <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
-      </div>
-      <div class="modal-body pt-0">
-        <div class="alert alert-warning py-2 mb-3" style="font-size:.875rem">
-          <i class="fas fa-exclamation-triangle mr-2"></i>
-          Esta acción crea registros contables reales en Alegra. Los documentos ya enviados no se reenviarán.
-        </div>
-        <div id="confirmSendDetails"></div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancelar</button>
-        <button type="button" class="btn btn-success" id="btnConfirmSend" onclick="doSend()">
-          <i class="fas fa-paper-plane mr-1"></i>Sí, enviar
-        </button>
-      </div>
-    </div>
-  </div>
-</div>
 
 <!-- ─────────── Revisar gasto caja (duplicados Alegra) ─────────── -->
 <div class="modal fade" id="cajaDupModal" tabindex="-1" role="dialog">
@@ -913,48 +706,33 @@
   </div>
 </div>
 
+</div>
 {% endblock %}
 
 {% block jsbottom %}
 <script>
 /* ────────────────────────────────────────────────
-   ALEGRA DASHBOARD  ·  main JS
+   ENVIAR A ALEGRA · flujo en tres pasos
+   1) qué enviar  2) revisar  3) enviar
 ──────────────────────────────────────────────── */
-const CSRF  = '{{ csrf_token }}';
+const CSRF = '{{ csrf_token }}';
 const API = {
-  preview:      '/accounting/alegra/preview',
-  send:         '/accounting/alegra/send',
-  batches:      '/accounting/alegra/batches/',
-  deletePreviewBatches: '/accounting/alegra/batches/delete-previews',
-  contactSync:  '/accounting/alegra/contact-sync',
-  contactLink:  '/accounting/alegra/contact-link',
-  contactLookupLocal: '/accounting/alegra/contact-link/lookup-local',
-  contactValidateAlegra: '/accounting/alegra/contact-link/validate-alegra',
-  bulkCreateContacts: '/accounting/alegra/contacts/bulk-create-from-batch',
-  missingInAlegra: '/accounting/alegra/contacts/missing-in-alegra-from-batch',
-  refSync:      '/accounting/alegra/reference-sync',
-  cajaDupReview: '/accounting/alegra/caja-bills/duplicates/review',
-  cajaDupDelete: '/accounting/alegra/caja-bills/duplicates/delete',
-  cajaDupAssociate: '/accounting/alegra/caja-bills/duplicates/associate',
-  expBillReview: '/accounting/alegra/expense-payments/bill-review',
-  expBillApply: '/accounting/alegra/expense-payments/bill-apply',
+  preview:              '{% url "alegra-preview" %}',
+  batches:              '/accounting/alegra/batches/',
+  deletePreviewBatches: '{% url "alegra-batch-delete-previews" %}',
+  contactLink:          '{% url "alegra-contact-link" %}',
+  contactLookupLocal:   '{% url "alegra-contact-link-lookup-local" %}',
+  contactValidateAlegra:'{% url "alegra-contact-link-validate-alegra" %}',
+  bulkCreateContacts:   '{% url "alegra-contacts-bulk-create-from-batch" %}',
+  missingInAlegra:      '{% url "alegra-contacts-missing-in-alegra-from-batch" %}',
+  localAccounts:        '{% url "alegra-references-local-accounts" %}',
+  cajaDupReview:        '{% url "alegra-caja-bills-duplicates-review" %}',
+  cajaDupDelete:        '{% url "alegra-caja-bills-duplicates-delete" %}',
+  cajaDupAssociate:     '{% url "alegra-caja-bills-duplicates-associate" %}',
+  expBillReview:        '{% url "alegra-expense-payment-bill-review" %}',
+  expBillApply:         '{% url "alegra-expense-payment-bill-apply" %}',
 };
 
-// ── State ──────────────────────────────────────
-let currentDocType = 'receipt';
-let allDocs = [];
-let lastUnmatched = [];
-let currentBatchId = null;
-let docsFilter = 'all';
-let docsPage = 1;
-const DOCS_PER_PAGE = 25;
-
-let historyBatches = [];
-let historyPage = 1;
-const HISTORY_PER_PAGE = 12;
-let currentBatchStatus = null;
-
-// ── Config maps ────────────────────────────────
 const DOC_LABELS = {
   receipt:    'Recibos de caja',
   commission: 'Comisiones',
@@ -963,537 +741,1253 @@ const DOC_LABELS = {
   caja:       'Caja efectivo',
 };
 
-const STATUS_CFG = {
-  pending:    { label: 'Pendiente',     cls: 'secondary', icon: 'clock' },
-  valid:      { label: 'Válido',        cls: 'success',   icon: 'check-circle' },
-  invalid:    { label: 'Inválido',      cls: 'danger',    icon: 'times-circle' },
-  sent:       { label: 'Enviado',       cls: 'primary',   icon: 'paper-plane' },
-  failed:     { label: 'Fallido',       cls: 'danger',    icon: 'exclamation-circle' },
-  skipped:    { label: 'Omitido',       cls: 'warning',   icon: 'forward' },
-  sending:    { label: 'Enviando…',     cls: 'info',      icon: 'spinner' },
-  processing: { label: 'Procesando',    cls: 'info',      icon: 'spinner' },
-  preview:    { label: 'Vista previa',  cls: 'info',      icon: 'eye' },
-  done:       { label: 'Completado',    cls: 'success',   icon: 'check-double' },
-  partial:    { label: 'Parcial',       cls: 'warning',   icon: 'adjust' },
+const TIPO_AYUDA = {
+  receipt:    'Recibos del proyecto en el período. Llegan a Alegra como pagos recibidos.',
+  commission: 'Comisiones de los asesores cuya empresa contable es la elegida. Las de externos llegan como documento soporte y las de internos como asiento.',
+  gtt:        'Líneas de GTT aprobadas del proyecto. Cada una llega a Alegra como documento soporte.',
+  expense:    'Pagos, anticipos y transferencias de la empresa en el período.',
+  caja:       'Gastos revisados, de reembolso o legalizados de una caja. Después de enviarlos armas el asiento de cierre.',
+};
+
+const DOC_SUBTIPO = {
+  receipt: 'Recibo',
+  commission_external_support: 'Comisión externa',
+  commission_internal_advance: 'Comisión interna',
+  gtt_support: 'GTT',
+  expense_payment: 'Pago',
+  expense_bank_transfer: 'Transferencia',
+  expense_intercompany: 'Pago entre empresas',
+  expense_intercompany_transfer_in: 'Transferencia recibida',
+  expense_intercompany_transfer_out: 'Transferencia enviada',
+  caja_bill: 'Gasto de caja',
+  caja_journal: 'Asiento de cierre',
+};
+
+const ESTADO_DOC = {
+  valid:   { label: 'Listo para enviar',   tono: 'listo' },
+  invalid: { label: 'No se puede enviar',  tono: 'atencion' },
+  failed:  { label: 'Alegra lo rechazó',   tono: 'error' },
+  sent:    { label: 'En Alegra',           tono: 'alegra' },
+  skipped: { label: 'Ya estaba en Alegra', tono: 'neutro' },
+  pending: { label: 'Esperando',           tono: 'neutro' },
+  sending: { label: 'Enviando…',           tono: 'enviando' },
+};
+
+const ESTADO_LOTE = {
+  pending: 'Borrador', preview: 'Borrador', processing: 'Sin terminar',
+  done: 'Completo', partial: 'Con errores', failed: 'Falló',
 };
 
 const OP_LABELS = {
-  'incomePayments__createIncomePayment': 'Pago ingreso',
+  'incomePayments__createIncomePayment': 'Pago recibido',
   'accounting__createJournal':           'Asiento contable',
-  'POST /bills':                         'Doc. soporte',
-  'POST /payments':                      'Pago egreso',
+  'POST /bills':                         'Documento soporte / factura de compra',
+  'POST /payments':                      'Pago',
 };
 
-// ── Log helpers ────────────────────────────────
-function ts() {
-  return new Date().toLocaleTimeString('es-CO', { hour12: false });
+const GRUPOS = [
+  { key: 'todos',    label: 'Todos',              test: () => true },
+  { key: 'listos',   label: 'Listos para enviar', test: d => d.status === 'valid' },
+  { key: 'atencion', label: 'Necesitan atención', test: d => d.status === 'invalid' || d.status === 'failed' },
+  { key: 'alegra',   label: 'Ya en Alegra',       test: d => d.status === 'sent' || d.status === 'skipped' },
+];
+
+// ── Estado ─────────────────────────────────────
+let currentDocType = 'receipt';
+let allDocs = [];
+let currentBatch = null;
+let currentBatchId = null;
+let currentBatchStatus = null;
+let docsFilter = 'todos';
+let docsPage = 1;
+const DOCS_PER_PAGE = 20;
+const CAJA_PER_PAGE = 15;
+const MISSING_PER_PAGE = 15;
+let reviewStale = false;
+let loadingBatch = false;
+let openDetailKey = null;
+let cajaJournalBills = [];
+let cajaJournalPage = 1;
+const cajaSel = new Set();   // ids elegidos; sobreviven al cambiar de página
+let missingItems = [];
+let missingPage = 1;
+let lastRun = null;
+let paso1Abierto = false;
+
+const envio = {
+  activo: false,
+  detener: false,
+  cola: [],
+  intentados: new Set(),
+  enCurso: null,
+  planeados: 0,
+  procesados: 0,
+  enAlegra: 0,
+  conError: 0,
+  fallosServidor: 0,
+};
+
+// ── Utilidades ─────────────────────────────────
+function escHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+function formatMoneyCop(n) {
+  if (n == null || n === '') return '—';
+  const v = Number(n);
+  if (!isFinite(v)) return escHtml(n);
+  return '$ ' + v.toLocaleString('es-CO', { maximumFractionDigits: 0 });
+}
+
+function fmtFecha(iso) {
+  if (!iso) return '—';
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso);
+}
+
+function plural(n, uno, varios) { return n === 1 ? uno : varios; }
+
+/** Corta `items` en la página pedida y pinta su paginador (prefijo de ids: <pre>Pager, <pre>Prev…). */
+function paginar(pre, items, page, size, onGo, nombre) {
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  page = Math.max(1, Math.min(page, pages));
+  const start = (page - 1) * size;
+  const slice = items.slice(start, start + size);
+  $(`#${pre}Pager`).prop('hidden', pages <= 1);
+  $(`#${pre}PageLabel`).text(items.length
+    ? `${start + 1}–${start + slice.length} de ${items.length} ${nombre}` : '');
+  $(`#${pre}PageNum`).text(`Página ${page} de ${pages}`);
+  $(`#${pre}Prev`).prop('disabled', page <= 1).off('click').on('click', () => onGo(page - 1));
+  $(`#${pre}Next`).prop('disabled', page >= pages).off('click').on('click', () => onGo(page + 1));
+  return { page, slice };
+}
+
+function scrollArriba(id) { const el = document.getElementById(id); if (el) el.scrollTop = 0; }
+
+function docKey(d) { return d.id ? `id${d.id}` : `k${d.local_key}`; }
+
+function findDoc(key) { return allDocs.find(d => docKey(d) === key); }
+
+function empresaNombre(nit) {
+  const opt = $(`#selEmpresa option[value="${nit}"]`);
+  return opt.length ? opt.text().replace(/\s*\(sin credenciales\)$/, '') : (nit || '');
+}
+
+function empresaTieneCredenciales(nit) {
+  return String($(`#selEmpresa option[value="${nit}"]`).data('credenciales')) === '1';
+}
+
+function postJson(url, body) {
+  return $.ajax({
+    url, method: 'POST', contentType: 'application/json',
+    headers: { 'X-CSRFToken': CSRF }, data: JSON.stringify(body || {}),
+  });
+}
+
+function xhrMsg(xhr) {
+  return (xhr && xhr.responseJSON && xhr.responseJSON.detail) || (xhr && xhr.statusText) || 'Error de conexión';
+}
+
+// ── Registro técnico y avisos ──────────────────
 function log(type, msg) {
-  const color = {
-    success: '#4ec9b0', error: '#f44747', warning: '#ce9178',
-    info: '#9cdcfe', loading: '#c586c0', label: '#dcdcaa', dim: '#555',
-  }[type] || '#d4d4d4';
-  const icon = {
-    success: '✓', error: '✗', warning: '⚠', info: '→',
-    loading: '⟳', label: '●', dim: '·',
-  }[type] || '·';
-  $('#logContainer').append(
-    `<div style="color:${color}"><span class="log-ts">[${ts()}]</span>${icon} ${msg}</div>`
+  const ts = new Date().toLocaleTimeString('es-CO', { hour12: false });
+  const $c = $('#logContainer');
+  $c.append(`<div class="l-${type}"><span class="l-ts">${ts}</span>${msg}</div>`);
+  $c.scrollTop($c[0].scrollHeight);
+  if (!envio.activo && (type === 'success' || type === 'error')) {
+    toast(type === 'error' ? 'error' : 'ok', msg);
+  }
+}
+
+function logSep() { $('#logContainer').append('<div class="l-dim">—</div>'); }
+
+function toast(kind, html) {
+  const $t = $(`<div class="al-toast ${kind === 'error' ? 't-error' : ''}" role="status">${html}</div>`);
+  $('#alToasts').append($t);
+  setTimeout(() => $t.fadeOut(200, () => $t.remove()), kind === 'error' ? 8000 : 4500);
+}
+
+function warn(msg) {
+  $('#formAlert').html(
+    `<div class="alert alert-warning py-2 mb-3 small" role="alert">${escHtml(msg)}</div>`
   );
-  const el = document.getElementById('logContainer');
-  el.scrollTop = el.scrollHeight;
+  return false;
 }
 
-function logSep() {
-  $('#logContainer').append('<hr>');
-}
+// ── Paso 1 · Qué enviar ────────────────────────
+function needsProyecto(t) { return t === 'receipt' || t === 'commission' || t === 'gtt'; }
 
-function clearLog() { $('#logContainer').empty(); }
-
-// ── Form helpers ───────────────────────────────
-function updateDocTypeFields() {
-  const t = currentDocType;
-  const isCaja = t === 'caja';
-  const needProj = t === 'receipt' || t === 'commission' || t === 'gtt';
-
-  if (needProj) {
-    $('#projFieldWrap').show();
-  } else {
-    $('#selProyecto').val('');
-    $('#projFieldWrap').hide();
-  }
-
-  if (isCaja) {
-    $('#cajaFieldWrap').show();
-    loadCajasForEmpresa();
-  } else {
-    $('#selCaja').val('');
-    $('#cajaFieldWrap').hide();
-  }
-
-  $('#receiptDocHint').toggle(t === 'receipt');
-  $('#gttDocHint').toggle(t === 'gtt');
-  $('#commissionDocHint').toggle(t === 'commission');
-  $('#expenseDocHint').toggle(t === 'expense');
-  $('#cajaDocHint').toggle(isCaja);
-}
-
-function selectDocType(btn) {
-  $('.doc-type-btn').removeClass('active');
-  $(btn).addClass('active');
+function selectDocType(btn, opts) {
+  $('.al-tipo').removeClass('is-activo').attr('aria-checked', 'false');
+  $(btn).addClass('is-activo').attr('aria-checked', 'true');
   currentDocType = $(btn).data('type');
   updateDocTypeFields();
-  loadHistory();
+  if (!(opts && opts.silencioso)) markStale();
 }
 
-function loadCajasForEmpresa() {
+function updateDocTypeFields() {
+  const t = currentDocType;
+  $('#projFieldWrap').toggle(needsProyecto(t));
+  $('#cajaFieldWrap').toggle(t === 'caja');
+  if (!needsProyecto(t)) $('#selProyecto').val('');
+  if (t === 'caja') loadCajasForEmpresa(); else $('#selCaja').val('');
+  $('#tipoAyuda').text(TIPO_AYUDA[t] || '');
+}
+
+function loadCajasForEmpresa(preselect) {
   const empresa = $('#selEmpresa').val();
   const $sel = $('#selCaja');
-  const prev = $sel.val();
-  $sel.html('<option value="">— Seleccionar caja —</option>');
-  if (!empresa) return;
-  $.get(`/accounting/alegra/references/local-accounts?empresa=${encodeURIComponent(empresa)}`)
+  const keep = preselect != null ? String(preselect) : $sel.val();
+  if (!empresa) {
+    $sel.html('<option value="">Elige primero la empresa</option>');
+    return $.Deferred().resolve().promise();
+  }
+  $sel.html('<option value="">Cargando cajas…</option>');
+  return $.get(`${API.localAccounts}?empresa=${encodeURIComponent(empresa)}`)
     .done(function(data) {
       const cajas = (data.local_accounts || []).filter(a => a.es_caja);
       if (!cajas.length) {
-        $sel.append('<option value="" disabled>Sin cajas activas para esta empresa</option>');
+        $sel.html('<option value="">Esta empresa no tiene cajas activas</option>');
         return;
       }
+      $sel.html('<option value="">Elige la caja…</option>');
       cajas.forEach(function(c) {
-        const label = (c.cuentabanco || `Caja ${c.idcuenta}`) +
-          (c.nro_cuentacontable ? ` · ${c.nro_cuentacontable}` : '');
+        const label = (c.cuentabanco || `Caja ${c.idcuenta}`) + (c.nro_cuentacontable ? ` · ${c.nro_cuentacontable}` : '');
         $sel.append(`<option value="${escHtml(String(c.idcuenta))}">${escHtml(label)}</option>`);
       });
-      if (prev && $sel.find(`option[value="${prev}"]`).length) {
-        $sel.val(prev);
-      }
+      if (keep && $sel.find(`option[value="${keep}"]`).length) $sel.val(keep);
     })
     .fail(function() {
-      $sel.append('<option value="" disabled>Error al cargar cajas</option>');
+      $sel.html('<option value="">No se pudieron cargar las cajas</option>');
     });
 }
 
 function onEmpresaChange() {
-  loadHistory();
+  const nit = $('#selEmpresa').val();
+  $('#empresaSinCredenciales').toggle(!!nit && !empresaTieneCredenciales(nit));
   if (currentDocType === 'caja') loadCajasForEmpresa();
+  markStale();
+}
+
+function setPeriodo(cual) {
+  const hoy = new Date();
+  const base = cual === 'pasado' ? new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1) : new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+  const fin = new Date(base.getFullYear(), base.getMonth() + 1, 0);
+  const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  $('#fechaDesde').val(iso(base));
+  $('#fechaHasta').val(iso(fin));
+  markStale();
 }
 
 function getPayload() {
-  const needProj = currentDocType === 'receipt' || currentDocType === 'commission' || currentDocType === 'gtt';
   const p = {
     empresa:       $('#selEmpresa').val(),
     document_type: currentDocType,
     fecha_desde:   $('#fechaDesde').val(),
     fecha_hasta:   $('#fechaHasta').val(),
   };
-  if (needProj) {
-    p.proyecto = $('#selProyecto').val() || null;
-  }
-  if (currentDocType === 'caja') {
-    p.caja_id = $('#selCaja').val() || null;
-  }
+  if (needsProyecto(currentDocType)) p.proyecto = $('#selProyecto').val() || null;
+  if (currentDocType === 'caja') p.caja_id = $('#selCaja').val() || null;
   return p;
 }
 
 function validatePayload(p) {
-  if (!p.empresa) return warn('Selecciona una empresa.');
-  const needProj = currentDocType === 'receipt' || currentDocType === 'commission' || currentDocType === 'gtt';
-  if (needProj && !p.proyecto) return warn('Selecciona un proyecto.');
-  if (currentDocType === 'caja' && !p.caja_id) return warn('Selecciona la caja efectivo.');
-  if (!p.fecha_desde || !p.fecha_hasta) return warn('Las fechas son obligatorias.');
-  if (p.fecha_desde > p.fecha_hasta)    return warn('La fecha desde no puede ser mayor que la fecha hasta.');
+  if (!p.empresa) return warn('Elige la empresa.');
+  if (needsProyecto(currentDocType) && !p.proyecto) return warn('Elige el proyecto.');
+  if (currentDocType === 'caja' && !p.caja_id) return warn('Elige la caja.');
+  if (!p.fecha_desde || !p.fecha_hasta) return warn('Completa el período: fecha inicial y final.');
+  if (p.fecha_desde > p.fecha_hasta) return warn('La fecha inicial es posterior a la final.');
   return true;
 }
 
-function warn(msg) {
-  $('#formAlert').html(
-    `<div class="alert alert-danger alert-dismissible fade show py-2 mb-0" style="font-size:.875rem">
-      <i class="fas fa-exclamation-circle mr-2"></i>${escHtml(msg)}
-      <button type="button" class="close py-1" data-dismiss="alert"><span>&times;</span></button>
-    </div>`
+function markStale() {
+  $('#formAlert').empty();
+  if (loadingBatch || envio.activo || !currentBatchId || reviewStale) return;
+  reviewStale = true;
+  renderAll();
+}
+
+// ── Paso 2 · Revisar ───────────────────────────
+function doPreview() {
+  if (envio.activo) return;
+  const p = getPayload();
+  if (!validatePayload(p)) return;
+  $('#formAlert').empty();
+
+  // El borrador anterior sin envíos se descarta para no llenar el historial.
+  if (currentBatchId && (currentBatchStatus === 'preview' || currentBatchStatus === 'pending')) {
+    postJson(API.deletePreviewBatches, { batch_id: currentBatchId });
+  }
+
+  $('#btnPreview, #btnRevisarDeNuevo').prop('disabled', true);
+  $('#btnPreview').html('<i class="fas fa-spinner fa-spin mr-1" aria-hidden="true"></i>Buscando documentos…');
+  showLoadingTable();
+
+  logSep();
+  log('info', `Revisando ${escHtml(DOC_LABELS[p.document_type])} · ${escHtml(empresaNombre(p.empresa))}` +
+    `${p.proyecto ? ' · ' + escHtml(p.proyecto) : ''} · ${p.fecha_desde} a ${p.fecha_hasta}`);
+
+  postJson(API.preview, p)
+    .done(function(data) {
+      lastRun = null;
+      onBatchLoaded(data);
+      log('dim', `Lote #${data.batch.id} creado con ${data.batch.total_documents} documento(s).`);
+    })
+    .fail(function(xhr) {
+      renderAll();
+      warn(`No se pudieron revisar los documentos: ${xhrMsg(xhr)}`);
+      log('warning', `No se pudieron revisar los documentos: ${escHtml(xhrMsg(xhr))}`);
+    })
+    .always(function() {
+      $('#btnPreview, #btnRevisarDeNuevo').prop('disabled', false);
+      $('#btnPreview').text('Revisar documentos');
+    });
+}
+
+function showLoadingTable() {
+  $('#paso2Vacio').hide();
+  $('#paso2Cuerpo').show();
+  $('#docsChips').empty();
+  $('#avisosLote, #avisoDesactualizado').hide();
+  $('#docsPager').prop('hidden', true);
+  $('#docsBody').html(
+    Array.from({ length: 4 }).map(() =>
+      '<tr class="al-cargando"><td colspan="7"><div class="al-esqueleto"></div></td></tr>'
+    ).join('')
   );
-  return false;
 }
 
-// ── Badges / labels ────────────────────────────
-function statusBadge(status, hint) {
-  const cfg = STATUS_CFG[status] || { label: status, cls: 'secondary', icon: 'circle' };
-  const spin = (status === 'sending' || status === 'processing') ? ' fa-spin' : '';
-  const hintHtml = hint
-    ? `<br><span class="text-muted" style="font-size:10px;font-weight:normal">${escHtml(hint)}</span>`
-    : '';
-  return `<span class="badge badge-${cfg.cls}" style="font-size:11px">
-            <i class="fas fa-${cfg.icon}${spin} mr-1"></i>${cfg.label}${hintHtml}
-          </span>`;
+function onBatchLoaded(data) {
+  const loteAnterior = currentBatchId;
+  currentBatch = data.batch || null;
+  currentBatchId = currentBatch ? currentBatch.id : null;
+  currentBatchStatus = currentBatch ? currentBatch.status : null;
+  allDocs = data.documents || [];
+  reviewStale = false;
+  paso1Abierto = false;
+  if (String(loteAnterior) !== String(currentBatchId)) cerrarDetalle();
+  docsPage = 1;
+  if (String(loteAnterior) !== String(currentBatchId)) { cajaSel.clear(); cajaJournalPage = 1; }
+  const c = counts();
+  docsFilter = (c.atencion && !c.listos) ? 'atencion' : 'todos';
+  if (currentBatchId) {
+    const url = new URL(window.location.href);
+    url.searchParams.set('lote', currentBatchId);
+    window.history.replaceState({}, '', url);
+  }
+  renderAll();
+  refreshCajaJournalPicker();
 }
 
-function docStatusHint(doc) {
-  if (!doc) return '';
-  if (doc.status_hint) return doc.status_hint;
+function counts() {
+  const c = { todos: allDocs.length };
+  GRUPOS.forEach(g => { if (g.key !== 'todos') c[g.key] = allDocs.filter(g.test).length; });
+  c.failed = allDocs.filter(d => d.status === 'failed').length;
+  c.invalid = allDocs.filter(d => d.status === 'invalid').length;
+  c.faltaTercero = allDocs.filter(d =>
+    (d.status === 'invalid' || d.status === 'failed') && isMissingContactError(d.error)
+  ).length;
+  c.pendientes = allDocs.filter(d => d.status === 'pending').length;
+  return c;
+}
+
+function renderAll() {
+  renderPasos();
+  renderLoteMeta();
+  renderChips();
+  renderAvisos();
+  renderDocsPage();
+  renderEnvio();
+}
+
+function setPaso(id, estado) {
+  const $p = $(id).removeClass('is-activo is-hecho is-bloqueado').addClass(`is-${estado}`);
+  const n = $p.find('.al-paso-num');
+  if (estado === 'hecho') n.html('<i class="fas fa-check" aria-hidden="true"></i>');
+  else n.text(n.data('n') || n.text());
+}
+
+function renderPasos() {
+  const hay = !!currentBatchId;
+  const c = counts();
+  if (!hay) {
+    setPaso('#paso1', 'activo'); setPaso('#paso2', 'bloqueado'); setPaso('#paso3', 'bloqueado');
+  } else if (reviewStale) {
+    setPaso('#paso1', 'activo'); setPaso('#paso2', 'activo'); setPaso('#paso3', 'bloqueado');
+  } else {
+    const todoEnviado = c.todos > 0 && !c.listos && !c.atencion && !c.pendientes;
+    setPaso('#paso1', 'hecho');
+    setPaso('#paso2', todoEnviado ? 'hecho' : 'activo');
+    setPaso('#paso3', todoEnviado ? 'hecho' : (c.listos || c.failed || envio.activo ? 'activo' : 'bloqueado'));
+  }
+  const plegado = hay && !reviewStale && !paso1Abierto;
+  $('#paso1Panel').toggle(!plegado);
+  $('#paso1Resumen').toggle(plegado);
+  if (plegado && currentBatch) {
+    $('#paso1ResumenTexto').html(`<strong>${escHtml(DOC_LABELS[currentBatch.document_type] || '')}</strong> · ${alcanceTexto(currentBatch)}`);
+  }
+  $('#btnCambiarPaso1').prop('disabled', envio.activo);
+  $('#paso2Vacio').toggle(!hay);
+  $('#paso2Cuerpo').toggle(hay);
+  $('#paso3Vacio').toggle(!hay);
+  $('#paso3Cuerpo').toggle(hay);
+  $('#avisoDesactualizado').toggle(hay && reviewStale);
+  $('#docsPanel').toggleClass('is-desactualizado', hay && reviewStale);
+  $('#formPaso1').prop('disabled', envio.activo);
+  $('.al-tipo').prop('disabled', envio.activo);
+}
+
+function renderLoteMeta() {
+  if (!currentBatch) { $('#loteMeta').empty(); return; }
+  const quien = currentBatch.created_by ? ` · ${escHtml(currentBatch.created_by)}` : '';
+  $('#loteMeta').html(
+    `Lote #${currentBatch.id} · ${escHtml(ESTADO_LOTE[currentBatchStatus] || currentBatchStatus)}${quien}` +
+    ` · <a href="{% url 'alegra-batches-page' %}">ver todos</a>`
+  );
+}
+
+function renderChips() {
+  const c = counts();
+  $('#docsChips').html(GRUPOS.map(g => {
+    const n = c[g.key] || 0;
+    const pressed = docsFilter === g.key;
+    return `<button type="button" class="al-chip" aria-pressed="${pressed}" onclick="filterDocs('${g.key}')"
+      ${!n && g.key !== 'todos' && !pressed ? 'disabled' : ''}>${g.label}<span class="al-chip-n">${n}</span></button>`;
+  }).join(''));
+}
+
+function filterDocs(key) {
+  docsFilter = key;
+  docsPage = 1;
+  renderChips();
+  renderDocsPage();
+  scrollArriba('docsScroll');
+}
+
+function renderAvisos() {
+  const $a = $('#avisosLote').empty().show();
+  if (!currentBatchId || reviewStale || envio.activo) { $a.hide(); return; }
+  const c = counts();
+  if (c.faltaTercero) {
+    $a.append(`
+      <div class="al-aviso">
+        <span class="al-aviso-texto"><strong>${c.faltaTercero} ${plural(c.faltaTercero, 'documento', 'documentos')}</strong>
+          no se ${plural(c.faltaTercero, 'puede', 'pueden')} enviar porque el tercero no existe en Alegra o no está enlazado.</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="showMissingInAlegra()">Ver quiénes son</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btnCrearTerceros" onclick="bulkCreateMissingContacts()">Crearlos en Alegra</button>
+      </div>`);
+  }
+  const otros = c.invalid - allDocs.filter(d => d.status === 'invalid' && isMissingContactError(d.error)).length;
+  if (otros > 0) {
+    $a.append(`
+      <div class="al-aviso">
+        <span class="al-aviso-texto"><strong>${otros} ${plural(otros, 'documento', 'documentos')}</strong>
+          ${plural(otros, 'necesita', 'necesitan')} un ajuste en la configuración o en los datos. Ábrelos para ver qué falta;
+          cuando lo corrijas, pulsa «Revisar de nuevo».</span>
+        <a class="btn btn-sm btn-outline-secondary" href="{% url 'alegra-references' %}">Abrir configuración</a>
+      </div>`);
+  }
+  if (!$a.children().length) $a.hide();
+}
+
+function estadoHtml(status) {
+  const e = ESTADO_DOC[status] || { label: status, tono: 'neutro' };
+  return `<span class="al-estado t-${e.tono}">${escHtml(e.label)}</span>`;
+}
+
+function docHint(doc) {
   if (doc.document_type === 'caja_journal' && doc.status === 'pending') {
     const local = ((doc.payload || {}).__local) || {};
     const ready = parseInt(local.bills_ready || 0, 10);
     const total = parseInt(local.bills_total || 0, 10);
-    if (total) return `Esperando bills (${ready}/${total})`;
-    return 'Esperando bills del lote';
+    return total ? `Esperando los gastos de caja (${ready} de ${total} enviados)` : 'Esperando los gastos de caja';
   }
+  if (doc.document_type === 'caja_journal' && doc.status === 'valid') return 'Asiento armado, listo para enviar';
   return '';
 }
 
-function opLabel(op) {
-  if (!op) return '<span class="text-muted">—</span>';
-  const l = OP_LABELS[op];
-  if (l) return `<small>${escHtml(l)}</small>`;
-  return `<code style="font-size:10px">${escHtml(op)}</code>`;
+// Tipo singular del lote, para documentos que no se pudieron armar (el servidor los marca «invalid»).
+const TIPO_LOTE_SINGULAR = { receipt: 'Recibo', commission: 'Comisión', gtt: 'GTT', expense: 'Egreso', caja: 'Gasto de caja' };
+
+function subtipoDe(doc) {
+  return DOC_SUBTIPO[doc.document_type]
+    || (currentBatch && TIPO_LOTE_SINGULAR[currentBatch.document_type])
+    || '';
 }
 
-function escHtml(s) {
-  if (s == null) return '';
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+/** «Recibo · Recibo 3104» sobra: si el título ya dice el tipo, no se repite. */
+function tituloDocHtml(doc) {
+  const subtipo = subtipoDe(doc);
+  const titulo = doc.etiqueta || doc.local_key || '—';
+  const mostrarTipo = subtipo && !titulo.toLowerCase().startsWith(subtipo.toLowerCase());
+  return `${mostrarTipo ? `<span class="al-doc-tipo">${escHtml(subtipo)}</span> · ` : ''}${escHtml(titulo)}`;
 }
 
-function formatContactSyncError(xhr) {
-  const body = xhr.responseJSON || {};
-  let msg = body.detail || body.message || '';
-  if (!msg && xhr.responseText) {
-    const t = String(xhr.responseText).trim();
-    if (t.length && t.length < 500 && !t.startsWith('<')) msg = t;
-  }
-  if (!msg) msg = xhr.statusText || 'Error desconocido';
-  const extra = [];
-  if (body.error_type) extra.push(body.error_type);
-  if (xhr.status) extra.push('HTTP ' + xhr.status);
-  console.error('contact_sync error', {
-    status: xhr.status,
-    statusText: xhr.statusText,
-    body: body,
-    responseText: xhr.responseText ? String(xhr.responseText).slice(0, 800) : '',
+function terceroDe(doc) {
+  return doc.tercero && doc.tercero !== doc.etiqueta ? doc.tercero : '';
+}
+
+function docRowsHtml(doc) {
+  const key = docKey(doc);
+  const enviando = envio.enCurso === key;
+  const status = enviando ? 'sending' : doc.status;
+  const tercero = terceroDe(doc);
+  const error = (doc.status === 'invalid' || doc.status === 'failed') && doc.error
+    ? `<div class="al-doc-error" title="${escHtml(doc.error)}">${escHtml(explicarError(doc.error))}</div>` : '';
+  const hint = docHint(doc);
+  return `
+    <tr class="al-fila${enviando ? ' is-enviando' : ''}" data-key="${escHtml(key)}"
+        tabindex="0" aria-haspopup="dialog" onclick="abrirDetalle(this.dataset.key)"
+        onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();abrirDetalle(this.dataset.key)}">
+      <td>${estadoHtml(status)}</td>
+      <td class="small al-col-fecha" style="white-space:nowrap">${fmtFecha(doc.fecha)}</td>
+      <td>
+        <div class="al-doc-titulo">${tituloDocHtml(doc)}</div>
+        ${tercero ? `<div class="al-doc-sub">${escHtml(tercero)}</div>` : ''}
+        ${error}${hint ? `<div class="al-doc-hint">${escHtml(hint)}</div>` : ''}
+      </td>
+      <td class="num">${formatMoneyCop(doc.valor)}</td>
+      <td class="small al-col-id text-center">${doc.alegra_id ? escHtml(doc.alegra_id) : '<span class="text-muted">—</span>'}</td>
+      <td class="text-right">${botonEnviarFila(doc)}</td>
+      <td class="text-right"><i class="fas fa-chevron-right al-chev" aria-hidden="true" title="Ver detalle"></i></td>
+    </tr>`;
+}
+
+/** Enviar (o reintentar) un documento sin abrir su detalle. */
+function botonEnviarFila(doc) {
+  if (!canSendDoc(doc)) return '';
+  const reintento = doc.status === 'failed';
+  const nombre = escHtml(doc.etiqueta || doc.local_key || 'este documento');
+  return `<button type="button" class="btn btn-sm ${reintento ? 'btn-outline-danger' : 'btn-outline-primary'} al-btn-fila"
+    ${envio.activo || !empresaTieneCredenciales(currentBatch && currentBatch.empresa) ? 'disabled' : ''}
+    title="${reintento ? 'Reintentar' : 'Enviar'} solo ${nombre}" aria-label="${reintento ? 'Reintentar' : 'Enviar'} solo ${nombre}"
+    onclick="event.stopPropagation(); sendSingleDoc(${doc.id})" onkeydown="event.stopPropagation()">${reintento ? 'Reintentar' : 'Enviar'}</button>`;
+}
+
+function vacioHtml() {
+  const msg = {
+    todos: 'No hay documentos para enviar en este período.',
+    listos: 'Nada está listo para enviar.',
+    atencion: 'Nada pendiente de corregir.',
+    alegra: 'Ninguno está en Alegra todavía.',
+  }[docsFilter];
+  const extra = docsFilter === 'todos'
+    ? `<div class="small mt-1">Prueba con otro período${needsProyecto(currentDocType) ? ' u otro proyecto' : ''}.</div>` : '';
+  return `<tr><td colspan="7" class="al-vacio">${msg}${extra}</td></tr>`;
+}
+
+const ORDEN_REVISION = { failed: 0, invalid: 1, valid: 2, pending: 3, sent: 4, skipped: 5 };
+
+function getFilteredDocs() {
+  const g = GRUPOS.find(x => x.key === docsFilter) || GRUPOS[0];
+  const docs = allDocs.filter(g.test);
+  // Durante el envío se respeta el orden de envío para no mover filas bajo el cursor.
+  if (envio.activo) return docs;
+  return docs.slice().sort((a, b) => {
+    const oa = ORDEN_REVISION[a.status] != null ? ORDEN_REVISION[a.status] : 9;
+    const ob = ORDEN_REVISION[b.status] != null ? ORDEN_REVISION[b.status] : 9;
+    return oa !== ob ? oa - ob : (a.id || 0) - (b.id || 0);
   });
-  return escHtml(msg) + (extra.length ? ' (' + escHtml(extra.join(' · ')) + ')' : '');
 }
 
-let _contactSyncRunId = 0;
-let _contactSyncTimer = null;
-let _contactSyncPendingXhr = null;
-const CONTACT_SYNC_AJAX_TIMEOUT_MS = 180000;
-const CONTACT_SYNC_STEP_RETRIES = 3;
-
-function beginContactSyncRun() {
-  _contactSyncRunId += 1;
-  if (_contactSyncTimer) { clearTimeout(_contactSyncTimer); _contactSyncTimer = null; }
-  if (_contactSyncPendingXhr) {
-    try { _contactSyncPendingXhr.abort(); } catch (e) { /* ignore */ }
-    _contactSyncPendingXhr = null;
-  }
-  return _contactSyncRunId;
+function abrirPaso1() {
+  if (envio.activo) return;
+  paso1Abierto = true;
+  renderPasos();
+  $('#selEmpresa').trigger('focus');
 }
 
-function isContactSyncRunActive(runId) {
-  return runId === _contactSyncRunId;
+function renderDocsPage() {
+  if (!currentBatchId) return;
+  const docs = getFilteredDocs();
+  const r = paginar('docs', docs, docsPage, DOCS_PER_PAGE, docsIr, 'documentos');
+  docsPage = r.page;
+  $('#docsBody').html(r.slice.length ? r.slice.map(docRowsHtml).join('') : vacioHtml());
+  refrescarDetalle();
 }
 
-function scheduleContactSyncLoop(runId, fn, delayMs) {
-  if (!isContactSyncRunActive(runId)) return;
-  if (_contactSyncTimer) clearTimeout(_contactSyncTimer);
-  _contactSyncTimer = setTimeout(() => {
-    _contactSyncTimer = null;
-    if (isContactSyncRunActive(runId)) fn();
-  }, delayMs == null ? 50 : delayMs);
+function docsIr(page) {
+  docsPage = page;
+  renderDocsPage();
+  scrollArriba('docsScroll');
 }
 
-function contactSyncAjax(runId, empresa, action, chunkSize) {
-  if (!isContactSyncRunActive(runId)) {
-    return $.Deferred().reject({ cancelled: true }).promise();
-  }
-  const xhr = $.ajax({
-    url: API.contactSync,
-    method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    timeout: CONTACT_SYNC_AJAX_TIMEOUT_MS,
-    data: JSON.stringify({
-      empresa,
-      action: action || 'step',
-      chunk_size: chunkSize || 300,
-    }),
+function docsGo(delta) { docsIr(docsPage + delta); }
+
+function ensureDocVisible(key) {
+  let docs = getFilteredDocs();
+  let i = docs.findIndex(d => docKey(d) === key);
+  if (i < 0) return;
+  const page = Math.floor(i / DOCS_PER_PAGE) + 1;
+  if (page !== docsPage) { docsPage = page; }
+}
+
+// ── Ventana de detalle ─────────────────────────
+function abrirDetalle(key) {
+  if (!findDoc(key)) return;
+  openDetailKey = key;
+  pintarDetalle(true);
+  $('#docDetalleModal').modal('show');
+}
+
+function cerrarDetalle() {
+  const $m = $('#docDetalleModal');
+  if ($m.hasClass('show')) $m.modal('hide');
+  else openDetailKey = null;
+}
+
+/** Firma de lo que cambia el contenido del detalle; si no cambia, no se repinta (no se pierde lo técnico abierto). */
+function firmaDetalle(doc) {
+  return [doc.status, doc.alegra_id, doc.error, envio.activo, envio.enCurso === docKey(doc)].join('|');
+}
+
+function pintarDetalle(forzar) {
+  const doc = openDetailKey && findDoc(openDetailKey);
+  if (!doc) return;
+  const $m = $('#docDetalleModal');
+  const firma = firmaDetalle(doc);
+  if (!forzar && $m.data('firma') === firma) return;
+  $m.data('firma', firma);
+  const status = envio.enCurso === openDetailKey ? 'sending' : doc.status;
+  const tercero = terceroDe(doc);
+  $('#docDetalleTitulo').html(tituloDocHtml(doc));
+  $('#docDetalleMeta').html([
+    estadoHtml(status),
+    tercero ? `<span>${escHtml(tercero)}</span>` : '',
+    doc.valor != null ? `<span class="al-valor">${formatMoneyCop(doc.valor)}</span>` : '',
+    doc.fecha ? `<span>${fmtFecha(doc.fecha)}</span>` : '',
+  ].filter(Boolean).join(''));
+  $('#docDetalleBody').html(detalleHtml(doc));
+  $('#docDetallePie').html(`${botonEnviarDetalle(doc)}
+    <button type="button" class="btn btn-outline-secondary" data-dismiss="modal">Cerrar</button>`);
+}
+
+/** Tras cada repintado de la tabla: el detalle abierto sigue al documento (envío, nueva revisión). */
+function refrescarDetalle() {
+  if (!openDetailKey || !$('#docDetalleModal').hasClass('show')) return;
+  if (!findDoc(openDetailKey)) return cerrarDetalle();
+  pintarDetalle(false);
+}
+
+function botonEnviarDetalle(doc) {
+  if (!canSendDoc(doc)) return '';
+  const reintento = doc.status === 'failed';
+  const bloqueado = envio.activo || !empresaTieneCredenciales(currentBatch && currentBatch.empresa);
+  return `<button type="button" class="btn ${reintento ? 'btn-outline-danger' : 'btn-primary'} mr-auto" ${bloqueado ? 'disabled' : ''}
+    onclick="desdeDetalle(() => sendSingleDoc(${doc.id}))">${reintento ? 'Reintentar solo este' : 'Enviar solo este'}</button>`;
+}
+
+/** Las reparaciones abren su propia ventana: primero se cierra el detalle (Bootstrap 4 no apila modales). */
+function desdeDetalle(fn) {
+  const $m = $('#docDetalleModal');
+  if (!$m.hasClass('show')) return fn();
+  $m.one('hidden.bs.modal', () => fn());
+  $m.modal('hide');
+}
+
+$(function() {
+  $('#docDetalleModal').on('hidden.bs.modal', function() {
+    const key = openDetailKey;
+    openDetailKey = null;
+    $(this).removeData('firma');
+    const $f = $(`#docsBody tr.al-fila[data-key="${key}"]`);
+    if ($f.length && !$('.modal.show').length) $f[0].focus({ preventScroll: true });
   });
-  _contactSyncPendingXhr = xhr;
-  xhr.always(() => {
-    if (_contactSyncPendingXhr === xhr) _contactSyncPendingXhr = null;
-  });
-  return xhr;
-}
+});
 
-function isContactSyncXhrCancelled(xhr) {
-  return !!(xhr && (xhr.cancelled || xhr.statusText === 'abort'));
-}
-
-function isContactSyncStepRetriable(xhr) {
-  if (!xhr || xhr.cancelled) return false;
-  const st = xhr.status;
-  if (!st || st === 408 || st === 502 || st === 503 || st === 504) return true;
-  const t = String(xhr.statusText || '').toLowerCase();
-  return t.indexOf('timeout') >= 0 || t === 'error';
-}
-
-function contactSyncStepContext(data) {
-  if (!data) return '';
-  if (data.phase === 'alegra' || data.stage === 'alegra') {
-    const t = data.alegra_type ? ' (' + data.alegra_type + ')' : '';
-    return 'carga Alegra' + t + ', ' + (data.alegra_loaded || 0) + ' contactos';
+// ── Detalle de un documento ────────────────────
+function explicarError(err) {
+  const ref = parseMissingContactFromError(err);
+  if (ref && isMissingContactError(err)) {
+    return `El tercero ${ref.identification ? '(' + ref.identification + ') ' : ''}no existe en Alegra o no está enlazado.`;
   }
-  return 'mapeo ' + (data.stage || '') + ', ' + (data.processed || 0) + '/' + (data.total_local || 0);
+  return err || '';
 }
 
-// ── Metrics ────────────────────────────────────
-function previewCounts(batch, docs) {
-  const sum = batch.summary || {};
-  let ready = sum.ready_to_send;
-  let already = sum.already_sent;
-  if (ready == null && docs && docs.length) {
-    ready = docs.filter(d => d.status === 'valid').length;
+function canSendDoc(doc) {
+  return !!(currentBatchId && doc && doc.id && (doc.status === 'valid' || doc.status === 'failed'));
+}
+
+function canReviewExpenseBill(doc) {
+  return !!(doc && doc.id && doc.document_type === 'expense_payment'
+    && (doc.status === 'valid' || doc.status === 'failed' || doc.status === 'invalid'));
+}
+
+function queExplicacion(doc) {
+  switch (doc.status) {
+    case 'valid': return doc.document_type === 'caja_journal'
+      ? 'El asiento de cierre está armado y se envía con el lote.'
+      : 'Está listo. Se envía cuando pulses «Enviar» en el paso 3.';
+    case 'invalid': return isMissingContactError(doc.error)
+      ? `${explicarError(doc.error)} Enlázalo con su contacto en Alegra, o créalo con «Crearlos en Alegra» arriba; luego revisa de nuevo.`
+      : `No se puede enviar: ${explicarError(doc.error)} Corrígelo y pulsa «Revisar de nuevo».`;
+    case 'failed': return `Alegra lo rechazó: ${explicarError(doc.error)} Corrige la causa y reinténtalo; los demás documentos no se afectan.`;
+    case 'sent': return `Está en Alegra${doc.alegra_id ? ' con el id ' + doc.alegra_id : ''}.`;
+    case 'skipped': return 'Ya estaba en Alegra, así que no se volvió a enviar.';
+    case 'pending': return docHint(doc) || 'Esperando.';
+    default: return doc.error || '';
   }
-  if (already == null && docs && docs.length) {
-    already = docs.filter(d => d.status === 'sent').length;
+}
+
+function detalleHtml(doc) {
+  const key = docKey(doc);
+  const bloqueado = envio.activo ? 'disabled' : '';
+  const acciones = [];
+  const ref = parseMissingContactFromError(doc.error);
+  if (ref && isMissingContactError(doc.error)) {
+    acciones.push(`<button type="button" class="btn btn-sm btn-outline-secondary" ${bloqueado}
+      onclick="desdeDetalle(() => enlazarTerceroDe('${escHtml(key)}'))">Enlazar con un contacto de Alegra</button>`);
   }
-  if (ready == null) ready = batch.success_count || 0;
-  if (already == null) already = 0;
-  const journalWaiting = (docs || []).filter(
-    d => d.document_type === 'caja_journal' && d.status === 'pending'
-  ).length;
-  return {
-    ready: parseInt(ready, 10) || 0,
-    already: parseInt(already, 10) || 0,
-    journalWaiting,
-  };
+  if (doc.document_type === 'caja_bill' && doc.id) {
+    acciones.push(`<button type="button" class="btn btn-sm btn-outline-secondary" ${bloqueado}
+      onclick="desdeDetalle(() => reviewCajaBillDuplicates(${doc.id}))">Buscar duplicados en Alegra</button>`);
+  }
+  if (canReviewExpenseBill(doc)) {
+    acciones.push(`<button type="button" class="btn btn-sm btn-outline-secondary" ${bloqueado}
+      onclick="desdeDetalle(() => reviewExpensePaymentBill(${doc.id}))">Revisar la factura en Alegra</button>`);
+  }
+  const op = OP_LABELS[doc.operation] || doc.operation || '—';
+  return `
+    <div class="row">
+      <div class="col-lg-7">
+        <p class="al-detalle-que">${escHtml(queExplicacion(doc))}</p>
+        ${acciones.length ? `<div class="al-acciones">${acciones.join('')}</div>` : ''}
+      </div>
+      <div class="col-lg-5">
+        <dl class="al-dl">
+          <dt>Tipo</dt><dd>${escHtml(subtipoDe(doc) || '—')}</dd>
+          <dt>Llega como</dt><dd>${escHtml(op)}</dd>
+          <dt>Clave</dt><dd><code>${escHtml(doc.local_key)}</code></dd>
+          ${doc.alegra_id ? `<dt>Id en Alegra</dt><dd>${escHtml(doc.alegra_id)}</dd>` : ''}
+        </dl>
+      </div>
+    </div>
+    <details class="al-tecnico-doc">
+      <summary>Ver lo técnico: datos, lo que se envía y la respuesta de Alegra</summary>
+      <div class="al-json-tabs" role="group" aria-label="Detalle técnico">
+        <button type="button" class="btn btn-outline-secondary active" onclick="verJson(this,'local')">Datos locales</button>
+        <button type="button" class="btn btn-outline-secondary" onclick="verJson(this,'payload')">Lo que se envía</button>
+        <button type="button" class="btn btn-outline-secondary" onclick="verJson(this,'response')">Respuesta de Alegra</button>
+      </div>
+      <pre class="al-json" data-key="${escHtml(key)}">${escHtml(jsonDe(doc, 'local'))}</pre>
+    </details>`;
 }
 
-function sendPlanTotal(docs, retry_failed) {
-  return countSendableDocs(retry_failed);
+function jsonDe(doc, cual) {
+  if (cual === 'local') {
+    const local = (doc.payload || {}).__local;
+    return local ? JSON.stringify(local, null, 2) : '(sin datos locales)';
+  }
+  if (cual === 'payload') {
+    const p = Object.assign({}, doc.payload || {});
+    delete p.__local;
+    return Object.keys(p).length ? JSON.stringify(p, null, 2) : '(todavía no se ha armado)';
+  }
+  const r = doc.response || {};
+  const extra = doc.error ? `Error: ${doc.error}\n\n` : '';
+  return extra + (Object.keys(r).length ? JSON.stringify(r, null, 2) : '(sin respuesta de Alegra)');
 }
 
-function updateMetrics(batch, mode, docs) {
-  $('#metricTotal').text(batch.total_documents);
-  if (mode === 'preview') {
-    const c = previewCounts(batch, docs);
-    $('#metricOk').text(c.ready);
-    $('#metricErr').text(batch.error_count);
-    $('#metricSkipped').text(c.already);
-    $('#metricOkLabel').text('Listos para enviar');
-    $('#metricErrLabel').text('Inválidos');
-    $('.metric-card').eq(3).find('.metric-label').text('Ya enviados');
+function verJson(btn, cual) {
+  const $wrap = $(btn).closest('details');
+  $wrap.find('.al-json-tabs .btn').removeClass('active');
+  $(btn).addClass('active');
+  const $pre = $wrap.find('pre.al-json');
+  const doc = findDoc($pre.data('key'));
+  if (doc) $pre.text(jsonDe(doc, cual));
+}
+
+function enlazarTerceroDe(key) {
+  const doc = findDoc(key);
+  const ref = doc && parseMissingContactFromError(doc.error);
+  if (!ref) return;
+  openManualContactLinkWithRef(ref, (currentBatch && currentBatch.empresa) || $('#selEmpresa').val());
+}
+
+// ── Terceros faltantes ─────────────────────────
+function bulkCreateMissingContacts() {
+  if (!currentBatchId) return;
+  const n = counts().faltaTercero;
+  if (!window.confirm(`¿Crear en Alegra los terceros que faltan para ${n} ${plural(n, 'documento', 'documentos')}? Si ya existen allá con la misma identificación, solo se enlazan.`)) return;
+  const $b = $('#btnCrearTerceros').prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1" aria-hidden="true"></i>Creando…');
+  log('info', `Creando terceros faltantes del lote #${currentBatchId}…`);
+  postJson(API.bulkCreateContacts, { batch_id: currentBatchId })
+    .done(res => {
+      const errores = res.errors || [];
+      log('dim', `Candidatos ${res.candidates || 0} · ya existían ${res.found_existing || 0} · creados ${res.created || 0} · enlazados ${res.mapped || 0}`);
+      errores.slice(0, 10).forEach(e => log('warning', `${escHtml(e.local_model)} ${escHtml(e.local_pk)}: ${escHtml(e.error)}`));
+      toast(errores.length ? 'error' : 'ok',
+        `Terceros: ${res.created || 0} creados y ${res.mapped || 0} enlazados` +
+        (errores.length ? `; ${errores.length} con error (ver registro técnico).` : '.') + ' Revisando de nuevo…');
+      doPreview();
+    })
+    .fail(xhr => {
+      log('error', `No se pudieron crear los terceros: ${escHtml(xhrMsg(xhr))}`);
+      $b.prop('disabled', false).text('Crearlos en Alegra');
+    });
+}
+
+function showMissingInAlegra() {
+  if (!currentBatchId) return;
+  $('#missingAlegraBody').html('<tr><td colspan="4" class="text-muted text-center py-3">Cargando…</td></tr>');
+  $('#missingPager').prop('hidden', true);
+  $('#missingAlegraModal').modal('show');
+  $.get(`${API.missingInAlegra}?batch_id=${encodeURIComponent(currentBatchId)}`)
+    .done(res => {
+      missingItems = res.missing || [];
+      missingPage = 1;
+      renderMissing();
+    })
+    .fail(xhr => {
+      $('#missingAlegraBody').html(`<tr><td colspan="4" class="text-danger text-center py-3">${escHtml(xhrMsg(xhr))}</td></tr>`);
+    });
+}
+
+function renderMissing() {
+      if (!missingItems.length) {
+        $('#missingPager').prop('hidden', true);
+        $('#missingAlegraBody').html('<tr><td colspan="4" class="text-center py-3">No falta ningún tercero en Alegra para este lote.</td></tr>');
+        return;
+      }
+      const r = paginar('missing', missingItems, missingPage, MISSING_PER_PAGE,
+        p => { missingPage = p; renderMissing(); scrollArriba('missingScroll'); }, 'terceros');
+      missingPage = r.page;
+      $('#missingAlegraBody').html(r.slice.map(it => {
+        const refs = (it.refs || []).slice(0, 3).map(r => `${escHtml(r.source_model || '')}:${escHtml(String(r.source_pk || ''))}`).join('<br>');
+        return `<tr>
+          <td style="font-variant-numeric:tabular-nums">${escHtml(it.identification || '')}</td>
+          <td>${escHtml(it.name || '') || '<span class="text-muted">—</span>'}</td>
+          <td><small class="text-muted">${escHtml(it.local_model || '')}</small></td>
+          <td><small class="text-muted">${refs || '—'}</small></td>
+        </tr>`;
+      }).join(''));
+}
+
+// ── Paso 3 · Enviar ────────────────────────────
+function cajaNombre(b) {
+  const cajaId = (b.summary || {}).caja_id;
+  if (!cajaId) return '';
+  const opt = $(`#selCaja option[value="${cajaId}"]`);
+  return opt.length ? opt.text() : `Caja ${cajaId}`;
+}
+
+function alcanceTexto(b) {
+  const partes = [escHtml(empresaNombre(b.empresa))];
+  if (b.proyecto) partes.push(escHtml(b.proyecto));
+  if (cajaNombre(b)) partes.push(escHtml(cajaNombre(b)));
+  partes.push(`${fmtFecha(b.fecha_desde)} a ${fmtFecha(b.fecha_hasta)}`);
+  return partes.join(' · ');
+}
+
+function renderEnvio() {
+  if (!currentBatchId) return;
+  const c = counts();
+  const $estado = $('#envioEstado').empty();
+  $('#envioProgreso').toggle(envio.activo);
+
+  // Resultado del último envío hecho desde esta pantalla
+  if (lastRun && !envio.activo) {
+    const tono = lastRun.conError ? (lastRun.enAlegra ? 't-mixto' : 't-mal') : 't-ok';
+    const icono = lastRun.conError ? 'fa-circle-exclamation' : 'fa-circle-check';
+    $('#envioResultado').html(`
+      <div class="al-resultado ${tono}" role="status">
+        <i class="fas ${icono}" aria-hidden="true"></i>
+        <span>${lastRun.detenido ? 'Envío detenido. ' : ''}${lastRun.enAlegra} ${plural(lastRun.enAlegra, 'llegó', 'llegaron')} a Alegra${
+          lastRun.conError ? ` y ${lastRun.conError} ${plural(lastRun.conError, 'falló', 'fallaron')}` : ''}.</span>
+      </div>`);
   } else {
-    $('#metricOk').text(batch.success_count);
-    $('#metricErr').text(batch.error_count);
-    $('#metricSkipped').text((batch.summary || {}).skipped || 0);
-    $('#metricOkLabel').text('Enviados');
-    $('#metricErrLabel').text('Fallidos');
+    $('#envioResultado').empty();
   }
-}
+  if (envio.activo) return;
 
-// ── Documents table ────────────────────────────
-let cajaJournalBills = [];
+  const sinCredenciales = currentBatch && !empresaTieneCredenciales(currentBatch.empresa);
+  const tipo = escHtml((DOC_LABELS[currentBatch.document_type] || '').toLowerCase());
 
-function formatMoneyCop(n) {
-  if (n == null || n === '') return '—';
-  const v = Number(n);
-  if (Number.isNaN(v)) return escHtml(n);
-  return '$' + v.toLocaleString('es-CO');
-}
-
-function refreshCajaJournalPicker() {
-  const card = $('#cajaJournalPickerCard');
-  if (currentDocType !== 'caja' || !currentBatchId) {
-    card.hide();
+  if (reviewStale) {
+    $estado.html('<p class="al-envio-texto text-muted">Revisa de nuevo los documentos para poder enviar.</p>');
     return;
   }
-  const hasSentBills = (allDocs || []).some(
-    d => d.document_type === 'caja_bill' && d.status === 'sent' && d.alegra_id
+
+  const partes = [];
+  const botones = [];
+  if (c.listos) {
+    partes.push(`Se ${plural(c.listos, 'enviará', 'enviarán')} <strong>${c.listos} ${plural(c.listos, 'documento', 'documentos')}</strong> de ${tipo} (${alcanceTexto(currentBatch)}).`);
+    if (c.alegra) partes.push(`${plural(c.alegra, 'El que ya está', `Los ${c.alegra} que ya están`)} en Alegra no se ${plural(c.alegra, 'toca', 'tocan')}.`);
+    if (c.invalid) partes.push(`${plural(c.invalid, 'El que no se puede enviar se queda', `Los ${c.invalid} que no se pueden enviar se quedan`)} por fuera.`);
+    botones.push(`<button type="button" class="btn btn-primary" onclick="confirmSend('listos')" ${sinCredenciales ? 'disabled' : ''}>
+      Enviar ${c.listos} ${plural(c.listos, 'documento', 'documentos')}</button>`);
+  }
+  if (c.failed) {
+    if (!c.listos) partes.push(`${c.failed} ${plural(c.failed, 'documento falló', 'documentos fallaron')} al enviar. Corrige la causa (ábrelos en la lista) y reinténtalos.`);
+    botones.push(`<button type="button" class="btn ${c.listos ? 'btn-outline-secondary' : 'btn-primary'}" onclick="confirmSend('fallidos')" ${sinCredenciales ? 'disabled' : ''}>
+      Reintentar ${plural(c.failed, 'el que falló', `los ${c.failed} que fallaron`)}</button>`);
+  }
+  if (!c.listos && !c.failed) {
+    if (c.invalid) {
+      partes.push('Nada está listo para enviar todavía. Corrige lo marcado en «Necesitan atención» y revisa de nuevo.');
+    } else if (c.pendientes) {
+      partes.push('Falta armar el asiento de cierre de caja: elige abajo los gastos que cierra.');
+    } else if (c.todos) {
+      partes.push(`<span class="text-success"><i class="fas fa-circle-check mr-1" aria-hidden="true"></i>Todo este lote está en Alegra.</span>`);
+      if (currentBatch.document_type === 'caja' && !allDocs.some(d => d.document_type === 'caja_journal' && d.status === 'sent')) {
+        partes.push('Si aún no lo has hecho, arma abajo el asiento de cierre de caja.');
+      }
+    } else {
+      partes.push('No hay nada que enviar en este período.');
+    }
+  }
+  if (sinCredenciales && (c.listos || c.failed)) {
+    partes.push('<span class="text-danger">La empresa no tiene credenciales de Alegra, así que no se puede enviar.</span>');
+  }
+
+  $estado.html(`
+    <div class="d-flex flex-wrap align-items-center" style="gap:12px 16px">
+      <p class="al-envio-texto mr-auto">${partes.join(' ')}</p>
+      ${botones.length ? `<div class="d-flex flex-wrap" style="gap:8px">${botones.join('')}</div>` : ''}
+    </div>`);
+}
+
+let pendingSendMode = null;
+
+function confirmSend(modo) {
+  if (!currentBatch || envio.activo) return;
+  const ids = idsParaEnviar(modo);
+  if (!ids.length) return;
+  pendingSendMode = modo;
+  const b = currentBatch;
+  const filas = [
+    ['Empresa', escHtml(empresaNombre(b.empresa))],
+    ['Documentos', escHtml(DOC_LABELS[b.document_type] || b.document_type)],
+  ];
+  if (b.proyecto) filas.push(['Proyecto', escHtml(b.proyecto)]);
+  if (cajaNombre(b)) filas.push(['Caja', escHtml(cajaNombre(b))]);
+  filas.push(['Período', `${fmtFecha(b.fecha_desde)} a ${fmtFecha(b.fecha_hasta)}`]);
+  filas.push([modo === 'fallidos' ? 'Se reintentan' : 'Se envían', `<strong>${ids.length} ${plural(ids.length, 'documento', 'documentos')}</strong>`]);
+  $('#confirmSendDetails').html(`
+    <table class="table table-sm mb-0" style="font-size:.9rem">
+      ${filas.map(f => `<tr><td class="text-muted border-0 pl-0" style="width:120px">${f[0]}</td><td class="border-0">${f[1]}</td></tr>`).join('')}
+    </table>`);
+  $('#btnConfirmSend').text(`${modo === 'fallidos' ? 'Reintentar' : 'Enviar'} ${ids.length}`);
+  $('#confirmSendModal').modal('show');
+}
+
+function onConfirmSend() {
+  $('#confirmSendModal').modal('hide');
+  startSend(idsParaEnviar(pendingSendMode), { completo: pendingSendMode === 'listos' });
+}
+
+function ordenEnvio(a, b) {
+  const orden = { caja_bill: 0, caja_journal: 1 };
+  const ta = orden[a.document_type] != null ? orden[a.document_type] : 0;
+  const tb = orden[b.document_type] != null ? orden[b.document_type] : 0;
+  return ta !== tb ? ta - tb : (a.id || 0) - (b.id || 0);
+}
+
+function idsParaEnviar(modo) {
+  const want = modo === 'fallidos' ? ['failed'] : ['valid'];
+  return allDocs.filter(d => d.id && want.includes(d.status)).sort(ordenEnvio).map(d => d.id);
+}
+
+/**
+ * `completo`: envío de todo el lote. Solo entonces se agregan al final los documentos que
+ * quedaron listos durante el envío (el asiento de cierre de caja). Un envío de un solo
+ * documento, o el reintento de los fallidos, manda exactamente lo pedido.
+ */
+function startSend(ids, opts) {
+  if (!ids.length || envio.activo) return;
+  const completo = !!(opts && opts.completo);
+  Object.assign(envio, {
+    activo: true, detener: false, cola: ids.slice(), intentados: new Set(), enCurso: null, completo,
+    // Lo que ya estaba listo al empezar y no se pidió no se toca.
+    yaListos: new Set(allDocs.filter(d => d.status === 'valid' && !ids.includes(d.id)).map(d => d.id)),
+    planeados: ids.length, procesados: 0, enAlegra: 0, conError: 0, fallosServidor: 0,
+  });
+  lastRun = null;
+  docsFilter = 'todos';
+  $('#btnDetener').prop('disabled', false).text('Detener');
+  logSep();
+  log('info', `Enviando ${ids.length} documento(s) del lote #${currentBatchId}…`);
+  renderAll();
+  updateProgreso();
+  siguienteEnvio();
+}
+
+function siguienteEnvio() {
+  if (envio.detener) return terminarEnvio(true);
+  let id = envio.cola.shift();
+  if (id == null) {
+    if (!envio.completo) return terminarEnvio(false);
+    // En un envío completo, lo que quedó listo durante el envío (p. ej. el asiento de cierre de caja)
+    // también se envía; nunca lo que ya estaba listo antes y no estaba en la cola.
+    const nuevos = allDocs.filter(d => d.id && d.status === 'valid'
+      && !envio.intentados.has(d.id) && !envio.yaListos.has(d.id)).sort(ordenEnvio);
+    if (!nuevos.length) return terminarEnvio(false);
+    envio.planeados += nuevos.length;
+    envio.cola = nuevos.map(d => d.id);
+    id = envio.cola.shift();
+  }
+  envio.intentados.add(id);
+  const doc = allDocs.find(d => d.id === id);
+  envio.enCurso = doc ? docKey(doc) : null;
+  if (doc) {
+    ensureDocVisible(envio.enCurso);
+    renderDocsPage();
+  }
+  updateProgreso(doc);
+
+  postJson(`${API.batches}${currentBatchId}/send-one`, { document_id: id, retry_failed: true })
+    .done(function(data) {
+      envio.fallosServidor = 0;
+      aplicarRespuesta(data);
+      envio.procesados++;
+      if (!data.document) {
+        log('dim', `Documento ${id}: no había nada que enviar.`);
+        marcarRecien(null);
+        return siguienteEnvio();
+      }
+      const st = data.document.status;
+      if (st === 'sent') envio.enAlegra++; else envio.conError++;
+      const k = data.document ? data.document.local_key : id;
+      log(st === 'sent' ? 'success' : 'error',
+        `${escHtml(k)} → ${st === 'sent' ? 'en Alegra' + (data.document.alegra_id ? ' (id ' + escHtml(data.document.alegra_id) + ')' : '') : escHtml((data.document || {}).error || st)}`);
+      marcarRecien(data.document);
+      siguienteEnvio();
+    })
+    .fail(function(xhr) {
+      envio.procesados++;
+      envio.conError++;
+      envio.fallosServidor++;
+      log('error', `Documento ${id}: ${escHtml(xhrMsg(xhr))}`);
+      if (envio.fallosServidor >= 3) {
+        toast('error', `Se detuvo el envío: el servidor falló tres veces seguidas (${escHtml(xhrMsg(xhr))}).`);
+        return terminarEnvio(true);
+      }
+      siguienteEnvio();
+    });
+}
+
+function aplicarRespuesta(data) {
+  if (data.batch) {
+    currentBatch = Object.assign({}, currentBatch, data.batch);
+    currentBatchStatus = data.batch.status;
+  }
+  if (data.documents && data.documents.length) {
+    allDocs = data.documents;
+  } else if (data.document) {
+    const i = allDocs.findIndex(d => d.id === data.document.id);
+    if (i >= 0) allDocs[i] = Object.assign({}, allDocs[i], data.document);
+  }
+}
+
+function marcarRecien(doc) {
+  envio.enCurso = null;
+  renderChips();
+  renderDocsPage();
+  if (!doc) return;
+  const $f = $(`#docsBody tr.al-fila[data-key="${docKey(doc)}"]`);
+  $f.addClass('is-recien');
+  setTimeout(() => $f.removeClass('is-recien'), 900);
+}
+
+function updateProgreso(doc) {
+  const total = envio.planeados || 1;
+  const pct = Math.min(100, Math.round((envio.procesados / total) * 100));
+  $('#envioBarra').css('transform', `scaleX(${pct / 100})`);
+  $('#envioBarraWrap').attr('aria-valuenow', pct);
+  $('#envioContador').text(`${envio.procesados} de ${envio.planeados}`);
+  if (doc) {
+    const sub = subtipoDe(doc);
+    $('#envioTexto').text(`Enviando ${sub ? sub.toLowerCase() + ' ' : ''}${doc.etiqueta || doc.local_key}${doc.tercero && doc.tercero !== doc.etiqueta ? ' · ' + doc.tercero : ''}`);
+  }
+  $('#envioParcial').text(
+    `${envio.enAlegra} en Alegra` + (envio.conError ? ` · ${envio.conError} con error` : '') +
+    ' · si alguno falla se sigue con los demás'
   );
-  if (!hasSentBills) {
-    card.hide();
-    return;
-  }
-  card.show();
+}
+
+function detenerEnvio() {
+  envio.detener = true;
+  $('#btnDetener').prop('disabled', true).text('Deteniendo tras este documento…');
+}
+
+function terminarEnvio(detenido) {
+  envio.enCurso = null;
+  const resumen = { enAlegra: envio.enAlegra, conError: envio.conError, detenido };
+  postJson(`${API.batches}${currentBatchId}/send-one`, { finalize: true })
+    .done(aplicarRespuesta)
+    .always(function() {
+      envio.activo = false;
+      lastRun = resumen;
+      log(resumen.conError ? 'warning' : 'success',
+        `${detenido ? 'Envío detenido. ' : 'Envío terminado. '}${resumen.enAlegra} en Alegra, ${resumen.conError} con error.`);
+      if (resumen.conError && !counts().listos) docsFilter = 'atencion';
+      renderAll();
+      refreshCajaJournalPicker();
+      document.getElementById('paso3').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
+}
+
+window.addEventListener('beforeunload', function(e) {
+  if (envio.activo) { e.preventDefault(); e.returnValue = ''; }
+});
+
+function sendSingleDoc(docId) {
+  const doc = allDocs.find(d => d.id === docId);
+  if (!doc || !canSendDoc(doc) || envio.activo) return;
+  const nombre = [doc.etiqueta || doc.local_key, doc.tercero, doc.valor != null ? formatMoneyCop(doc.valor) : '']
+    .filter(Boolean).join(' · ');
+  if (!window.confirm(`¿Enviar solo este documento a Alegra?\n\n${nombre}`)) return;
+  startSend([docId]);
+}
+
+// ── Asiento de cierre de caja ──────────────────
+function refreshCajaJournalPicker() {
+  const $card = $('#cierreCaja');
+  const hayBills = currentBatch && currentBatch.document_type === 'caja' && !reviewStale
+    && allDocs.some(d => d.document_type === 'caja_bill' && d.status === 'sent' && d.alegra_id);
+  if (!hayBills) { $card.hide(); return; }
+  $card.show();
   $.get(`${API.batches}${currentBatchId}/caja-journal-bills`)
     .done(data => {
       cajaJournalBills = data.bills || [];
+      // Lo elegido se conserva solo si sigue disponible.
+      const disponibles = new Set(cajaJournalBills.filter(b => !b.used).map(b => b.document_id));
+      [...cajaSel].forEach(id => { if (!disponibles.has(id)) cajaSel.delete(id); });
       renderCajaJournalPicker();
     })
     .fail(xhr => {
-      const msg = (xhr.responseJSON || {}).detail || xhr.statusText;
-      $('#cajaJournalPickerBody').html(
-        `<tr><td colspan="6" class="text-center text-danger py-3">${escHtml(msg)}</td></tr>`
-      );
+      $('#cajaJournalPickerBody').html(`<tr><td colspan="6" class="text-center text-danger py-3">${escHtml(xhrMsg(xhr))}</td></tr>`);
     });
 }
 
 function renderCajaJournalPicker() {
-  const tbody = $('#cajaJournalPickerBody').empty();
-  $('#cajaJournalPickerCount').text(cajaJournalBills.length);
+  const $tb = $('#cajaJournalPickerBody').empty();
   if (!cajaJournalBills.length) {
-    tbody.append('<tr><td colspan="6" class="text-center text-muted py-3">Sin bills enviados</td></tr>');
+    $('#cajaJournalPager').prop('hidden', true);
+    $tb.html('<tr><td colspan="6" class="al-vacio">Todavía no hay gastos de este lote en Alegra.</td></tr>');
     updateCajaJournalSelectionUI();
     return;
   }
-  cajaJournalBills.forEach(row => {
-    const used = !!row.used;
-    const checked = !used && $(`#cajaBillSel-${row.document_id}`).is(':checked');
-    const status = used
-      ? `<span class="text-muted">Ya en journal${row.journal_ref ? ` <code style="font-size:10px">${escHtml(row.journal_ref)}</code>` : ''}</span>`
-      : '<span class="text-success">Disponible</span>';
-    tbody.append(`
-      <tr class="${used ? 'table-secondary' : ''}">
-        <td>
-          <input type="checkbox" class="caja-journal-bill-cb" id="cajaBillSel-${row.document_id}"
-            data-doc-id="${row.document_id}" ${used ? 'disabled' : ''} ${checked ? 'checked' : ''}
-            onchange="updateCajaJournalSelectionUI()">
-        </td>
-        <td><small>${escHtml(row.fecha || '—')}</small></td>
-        <td><small>${escHtml(row.tercero || '—')}</small></td>
-        <td class="text-right"><small>${formatMoneyCop(row.valor)}</small></td>
-        <td><code style="font-size:11px">${escHtml(row.bill_id || '—')}</code></td>
-        <td><small>${status}</small></td>
-      </tr>
-    `);
+  const r = paginar('cajaJournal', cajaJournalBills, cajaJournalPage, CAJA_PER_PAGE,
+    p => { cajaJournalPage = p; renderCajaJournalPicker(); scrollArriba('cajaJournalScroll'); }, 'gastos');
+  cajaJournalPage = r.page;
+  r.slice.forEach(row => {
+    const usado = !!row.used;
+    const checked = !usado && cajaSel.has(row.document_id);
+    $tb.append(`
+      <tr class="${usado ? 'text-muted' : ''}">
+        <td><input type="checkbox" class="caja-journal-bill-cb" id="cajaBillSel-${row.document_id}"
+          data-doc-id="${row.document_id}" ${usado ? 'disabled' : ''} ${checked ? 'checked' : ''}
+          aria-label="Incluir el gasto de ${escHtml(row.tercero || '')}" onchange="toggleCajaBill(this)"></td>
+        <td class="small">${fmtFecha(row.fecha)}</td>
+        <td class="small">${escHtml(row.tercero || '—')}</td>
+        <td class="num small">${formatMoneyCop(row.valor)}</td>
+        <td class="small text-center">${escHtml(row.bill_id || '—')}</td>
+        <td class="small">${usado ? `Ya está en el asiento ${escHtml(row.journal_ref || '')}` : '<span class="text-success">Disponible</span>'}</td>
+      </tr>`);
   });
   updateCajaJournalSelectionUI();
 }
 
+function toggleCajaBill(el) {
+  const id = parseInt($(el).data('doc-id'), 10);
+  if (el.checked) cajaSel.add(id); else cajaSel.delete(id);
+  updateCajaJournalSelectionUI();
+}
+
 function getSelectedCajaJournalBillIds() {
-  return $('.caja-journal-bill-cb:checked:not(:disabled)').map(function() {
-    return parseInt($(this).data('doc-id'), 10);
-  }).get().filter(Boolean);
+  return [...cajaSel];
 }
 
 function updateCajaJournalSelectionUI() {
-  const selected = getSelectedCajaJournalBillIds();
-  const available = cajaJournalBills.filter(b => !b.used).length;
-  $('#cajaJournalSelectedLabel').text(`${selected.length} seleccionados`);
-  $('#btnBuildCajaJournal').prop('disabled', selected.length === 0);
-  $('#cajaJournalWarn40').toggle(selected.length > 40);
-  const allAvailChecked = available > 0 && selected.length === available;
-  $('#cajaJournalSelectAll').prop('checked', allAvailChecked);
+  const sel = getSelectedCajaJournalBillIds();
+  const disponibles = cajaJournalBills.filter(b => !b.used).length;
+  $('#cajaJournalSelectedLabel').text(`${sel.length} ${plural(sel.length, 'elegido', 'elegidos')} de ${disponibles} disponibles`);
+  $('#btnBuildCajaJournal').prop('disabled', !sel.length || envio.activo)
+    .text(sel.length ? `Armar asiento con ${sel.length} ${plural(sel.length, 'gasto', 'gastos')}` : 'Armar asiento de cierre');
+  $('#cajaJournalWarn40').toggle(sel.length > 40);
+  $('#cajaJournalSelectAll').prop('checked', disponibles > 0 && sel.length === disponibles);
 }
 
 function toggleCajaJournalSelectAll(el) {
-  const on = !!(el && el.checked);
-  $('.caja-journal-bill-cb:not(:disabled)').prop('checked', on);
+  // Elige o suelta todos los disponibles, también los de otras páginas.
+  const marcar = !!(el && el.checked);
+  cajaJournalBills.filter(b => !b.used).forEach(b => { if (marcar) cajaSel.add(b.document_id); else cajaSel.delete(b.document_id); });
+  $('.caja-journal-bill-cb:not(:disabled)').prop('checked', marcar);
   updateCajaJournalSelectionUI();
 }
 
 function buildCajaJournalFromSelection() {
-  if (!currentBatchId) return;
-  const document_ids = getSelectedCajaJournalBillIds();
-  if (!document_ids.length) {
-    log('warning', 'Selecciona al menos un bill disponible.');
-    return;
-  }
-  $('#btnBuildCajaJournal').prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1"></i>Armando…');
-  log('info', `Armando journal con <strong>${document_ids.length}</strong> bill(s)…`);
-  $.ajax({
-    url: `${API.batches}${currentBatchId}/caja-journal-build`,
-    method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    data: JSON.stringify({ document_ids }),
-  })
+  const ids = getSelectedCajaJournalBillIds();
+  if (!currentBatchId || !ids.length) return;
+  $('#btnBuildCajaJournal').prop('disabled', true).html('<i class="fas fa-spinner fa-spin mr-1" aria-hidden="true"></i>Armando…');
+  log('info', `Armando asiento de cierre con ${ids.length} gasto(s)…`);
+  postJson(`${API.batches}${currentBatchId}/caja-journal-build`, { document_ids: ids })
     .done(data => {
-      allDocs = data.documents || [];
-      renderDocuments(allDocs);
-      updateMetrics(data.batch || {}, 'preview', allDocs);
-      const journal = (allDocs || []).find(d => d.document_type === 'caja_journal' && d.status === 'valid');
-      if (journal) {
-        log('success', `Journal listo (<code>${escHtml(journal.local_key)}</code>). Ya puedes enviarlo.`);
-        $('#btnSend').prop('disabled', false);
+      aplicarRespuesta(data);
+      const listo = allDocs.find(d => d.document_type === 'caja_journal' && d.status === 'valid');
+      if (listo) {
+        lastRun = null;
+        cajaSel.clear();
+        cajaJournalPage = 1;
+        log('success', 'Asiento de cierre armado. Ya está en la lista, listo para enviar.');
       } else {
-        log('warning', 'Journal armado pero no quedó en estado válido. Revisa la tabla de documentos.');
+        log('error', 'El asiento se armó pero no quedó listo para enviar. Ábrelo en la lista para ver por qué.');
       }
+      renderAll();
+      refreshCajaJournalPicker();
     })
     .fail(xhr => {
-      const msg = (xhr.responseJSON || {}).detail || xhr.statusText;
-      log('error', `No se pudo armar el journal: <strong>${escHtml(msg)}</strong>`);
-    })
-    .always(() => {
-      $('#btnBuildCajaJournal').prop('disabled', false)
-        .html('<i class="fas fa-file-invoice-dollar mr-1"></i>Armar journal');
+      log('error', `No se pudo armar el asiento de cierre: ${escHtml(xhrMsg(xhr))}`);
       updateCajaJournalSelectionUI();
     });
 }
 
-function renderDocuments(docs) {
-  allDocs = docs;
-  refreshCajaJournalPicker();
-  $('#docsCount').text(docs.length);
-  docsPage = 1;
-  docsFilter = ($('.filter-btn.active').data('filter') || 'all');
-  renderDocsPage();
+// ── Abrir un lote existente (?lote=ID) ─────────
+function loadBatch(batchId) {
+  showLoadingTable();
+  $.get(`${API.batches}${batchId}`)
+    .done(function(data) {
+      const b = data.batch;
+      loadingBatch = true;
+      const btn = $(`.al-tipo[data-type="${b.document_type}"]`)[0];
+      if (btn) selectDocType(btn, { silencioso: true });
+      $('#selEmpresa').val(b.empresa);
+      $('#empresaSinCredenciales').toggle(!empresaTieneCredenciales(b.empresa));
+      if (b.proyecto) $('#selProyecto').val(b.proyecto);
+      $('#fechaDesde').val(b.fecha_desde);
+      $('#fechaHasta').val(b.fecha_hasta);
+      const cajaId = (b.summary || {}).caja_id;
+      const listo = b.document_type === 'caja' ? loadCajasForEmpresa(cajaId) : $.Deferred().resolve().promise();
+      listo.always(function() {
+        loadingBatch = false;
+        onBatchLoaded(data);
+        log('info', `Lote #${b.id} abierto (${escHtml(ESTADO_LOTE[b.status] || b.status)}).`);
+      });
+    })
+    .fail(function() {
+      currentBatchId = null;
+      renderAll();
+      $('#paso2Cuerpo').hide();
+      $('#paso2Vacio').show();
+      warn(`No se encontró el lote #${batchId}. Puede que se haya descartado.`);
+    });
 }
 
-function getFilteredDocs() {
-  const f = docsFilter || 'all';
-  if (f === 'all') return allDocs.slice();
-  return allDocs.filter(d => d.status === f);
-}
+// ── Inicio ─────────────────────────────────────
+$(function() {
+  $('.al-paso-num').each(function() { $(this).data('n', $(this).text().trim()); });
+  loadingBatch = true;
+  setPeriodo('este');
+  selectDocType($('.al-tipo[data-type="receipt"]')[0], { silencioso: true });
+  loadingBatch = false;
+  const lote = new URLSearchParams(window.location.search).get('lote');
+  if (lote && /^\d+$/.test(lote)) loadBatch(lote);
+});
 
-function renderDocsPage() {
-  const filtered = getFilteredDocs();
-  const total = filtered.length;
-  const pages = Math.max(1, Math.ceil(total / DOCS_PER_PAGE));
-  docsPage = Math.max(1, Math.min(docsPage, pages));
-  const start = (docsPage - 1) * DOCS_PER_PAGE;
-  const pageDocs = filtered.slice(start, start + DOCS_PER_PAGE);
-  buildDocRows(pageDocs);
-
-  $('#docsPageLabel').text(`Página ${docsPage} / ${pages} · ${total} item(s)`);
-  $('#docsPrev').prop('disabled', docsPage <= 1);
-  $('#docsNext').prop('disabled', docsPage >= pages);
-}
-
-function docsGo(delta) {
-  docsPage = docsPage + (delta || 0);
-  renderDocsPage();
-}
-
-function canSendDoc(doc) {
-  if (!currentBatchId || !doc || !doc.id) return false;
-  return doc.status === 'valid' || doc.status === 'failed';
-}
-
-function canReviewExpenseBill(doc) {
-  if (!doc || !doc.id || doc.document_type !== 'expense_payment') return false;
-  return doc.status === 'valid' || doc.status === 'failed' || doc.status === 'invalid';
-}
-
-function buildDocActionButtons(doc, globalIdx) {
-  const viewBtn = `<button type="button" class="btn btn-xs btn-outline-secondary" style="padding:1px 8px;font-size:11px"
-    onclick="event.stopPropagation(); showDocDetail(${globalIdx})" title="Ver detalle">
-    <i class="fas fa-search"></i>
-  </button>`;
-  const reviewBtn = (doc.document_type === 'caja_bill' && doc.id)
-    ? `<button type="button" class="btn btn-xs btn-outline-warning" style="padding:1px 8px;font-size:11px"
-        onclick="event.stopPropagation(); reviewCajaBillDuplicates(${doc.id})"
-        title="Revisar gasto en Alegra (duplicados / asociar)">
-        <i class="fas fa-clone"></i>
-      </button>`
-    : '';
-  const expBillBtn = canReviewExpenseBill(doc)
-    ? `<button type="button" class="btn btn-xs btn-outline-info" style="padding:1px 8px;font-size:11px"
-        onclick="event.stopPropagation(); reviewExpensePaymentBill(${doc.id})"
-        title="Revisar factura en Alegra">
-        <i class="fas fa-link"></i>
-      </button>`
-    : '';
-  const parts = [viewBtn, reviewBtn, expBillBtn];
-  if (canSendDoc(doc)) {
-    parts.push(`<button type="button" class="btn btn-xs btn-outline-success doc-send-btn" style="padding:1px 8px;font-size:11px"
-      onclick="event.stopPropagation(); sendSingleDoc(${doc.id}, ${globalIdx})" title="Enviar solo este documento a Alegra">
-      <i class="fas fa-paper-plane"></i>
-    </button>`);
-  }
-  return `<div class="d-flex justify-content-center" style="gap:4px">${parts.filter(Boolean).join('')}</div>`;
-}
+// ── Ventanas de reparación (se conservan del diseño anterior) ──
 
 let cajaDupState = null;
 let expBillState = null;
@@ -2067,141 +2561,6 @@ function cajaDupConfirmDelete() {
   });
 }
 
-function onSingleDocSendSuccess(data) {
-  const batch = data.batch || {};
-  currentBatchId = batch.id || currentBatchId;
-  currentBatchStatus = batch.status || currentBatchStatus;
-  if (data.documents && data.documents.length) {
-    allDocs = data.documents;
-  } else if (data.document) {
-    mergeDocUpdate(data.document);
-  }
-  if (data.document) {
-    patchDocRow(data.document);
-    const st = data.document.status || '';
-    const lvl = st === 'sent' ? 'success' : (st === 'failed' ? 'error' : 'info');
-    log(lvl, `Documento individual: <strong>${escHtml(data.document.local_key)}</strong> → ${escHtml(st)}`);
-  }
-  updateLiveMetricsDuringSend();
-  $('#metricTotal').text(batch.total_documents != null ? batch.total_documents : allDocs.length);
-  $('#logBatchBadge').html(statusBadge(currentBatchStatus)).show();
-  if (data.complete) {
-    log('info', 'Lote finalizado (todos los documentos enviables procesados).');
-  }
-  refreshCajaJournalPicker();
-  loadHistory();
-}
-
-function sendSingleDoc(docId, globalIdx) {
-  if (!currentBatchId) {
-    warn('Genera o abre un lote (vista previa) antes de enviar.');
-    return;
-  }
-  const doc = allDocs[globalIdx];
-  if (!doc || !canSendDoc(doc)) return;
-  if (!confirm(`¿Enviar este documento a Alegra?\n\n${doc.etiqueta || doc.local_key}${doc.tercero ? '\n' + doc.tercero : ''}${doc.valor != null ? '\n' + formatMoneyCop(doc.valor) : ''}`)) return;
-
-  setDocRowSending(doc, true);
-  $.ajax({
-    url: `${API.batches}${currentBatchId}/send-one`,
-    method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    data: JSON.stringify({ document_id: docId, retry_failed: true }),
-    success: function(data) {
-      onSingleDocSendSuccess(data);
-    },
-    error: function(xhr) {
-      setDocRowSending(doc, false);
-      patchDocRow(allDocs[globalIdx] || doc);
-      const msg = (xhr.responseJSON || {}).detail || xhr.statusText;
-      log('error', `Error al enviar documento: <strong>${escHtml(msg)}</strong>`);
-    },
-  });
-}
-
-function buildDocRows(docs) {
-  const tbody = $('#docsBody').empty();
-  if (!docs.length) {
-    tbody.append('<tr><td colspan="9" class="text-center text-muted py-3">Sin documentos</td></tr>');
-    $('#docsFooter').hide();
-    return;
-  }
-  docs.forEach((doc, idx) => {
-    const rowCls = { invalid:'doc-row-invalid', failed:'doc-row-failed',
-                     sent:'doc-row-sent', valid:'doc-row-valid', skipped:'doc-row-skipped',
-                     pending:'doc-row-pending' }[doc.status] || '';
-
-    const hint = docStatusHint(doc);
-    const errorCell = doc.error
-      ? `<span class="error-inline" title="${escHtml(doc.error)}">${escHtml(doc.error)}</span>`
-      : (hint
-        ? `<span class="text-info" style="font-size:11px">${escHtml(hint)}</span>`
-        : '<span class="text-muted" style="font-size:12px">—</span>');
-
-    const alegraId = doc.alegra_id
-      ? `<code style="font-size:11px">${escHtml(doc.alegra_id)}</code>`
-      : '<span class="text-muted">—</span>';
-
-    const fecha = doc.fecha
-      ? `<small>${escHtml(doc.fecha)}</small>`
-      : '<span class="text-muted">—</span>';
-
-    const detalleParts = [];
-    if (doc.etiqueta) detalleParts.push(doc.etiqueta);
-    if (doc.tercero && doc.tercero !== doc.etiqueta) detalleParts.push(doc.tercero);
-    const detalleTitle = detalleParts.join(' · ') || doc.local_key || '';
-    const detalleCell = detalleParts.length
-      ? `<span title="${escHtml(detalleTitle)}" style="font-size:12px">${escHtml(detalleParts[0])}${
-          detalleParts.length > 1
-            ? `<br><span class="text-muted" style="font-size:11px">${escHtml(detalleParts.slice(1).join(' · '))}</span>`
-            : ''
-        }</span>`
-      : `<span class="text-muted" style="font-size:11px">${escHtml(doc.local_key || '—')}</span>`;
-
-    const valorCell = (doc.valor != null && doc.valor !== '')
-      ? `<small class="font-weight-bold">${formatMoneyCop(doc.valor)}</small>`
-      : '<span class="text-muted">—</span>';
-
-    // Use a stable index into allDocs for the detail modal.
-    const globalIdx = allDocs.indexOf(doc);
-    const docIdAttr = doc.id ? ` data-doc-id="${doc.id}"` : '';
-    tbody.append(`
-      <tr class="${rowCls}" data-status="${doc.status}" data-idx="${globalIdx}"${docIdAttr}>
-        <td>${statusBadge(doc.status, hint)}</td>
-        <td><small class="text-muted">${escHtml(DOC_LABELS[doc.document_type] || doc.document_type)}</small></td>
-        <td>${fecha}</td>
-        <td>${detalleCell}</td>
-        <td class="text-right">${valorCell}</td>
-        <td><span class="local-key" title="${escHtml(doc.local_key)}">${escHtml(doc.local_key)}</span></td>
-        <td>${alegraId}</td>
-        <td>${errorCell}</td>
-        <td class="text-center">${buildDocActionButtons(doc, globalIdx)}</td>
-      </tr>`);
-  });
-
-  const errCount = getFilteredDocs().filter(d => d.status === 'invalid' || d.status === 'failed').length;
-  if (errCount) {
-    $('#docsFooter').text(
-      `${errCount} documento(s) con error. Abre el detalle para ver el error completo y el payload.`
-    ).show();
-  } else {
-    $('#docsFooter').hide();
-  }
-}
-
-function filterDocs(btn) {
-  $('.filter-btn').removeClass('active');
-  $(btn).addClass('active');
-  docsFilter = $(btn).data('filter') || 'all';
-  docsPage = 1;
-  renderDocsPage();
-}
-
-// (applyFilter removed: now we filter in-memory + paginate)
-
-let currentDetailDocIdx = null;
-
 function parseMissingContactFromError(err) {
   const e = (err || '');
   if (!e) return null;
@@ -2225,712 +2584,6 @@ function parseMissingContactFromError(err) {
     };
   }
   return null;
-}
-
-function showDocDetail(idx) {
-  const doc = allDocs[idx];
-  if (!doc) return;
-  currentDetailDocIdx = idx;
-
-  $('#detailModalTitle').html(
-    `<i class="fas fa-file-code mr-2"></i>${escHtml(doc.document_type)} · ${statusBadge(doc.status)}`
-  );
-  $('#detailLocalKey').text(doc.local_key);
-
-  $('#detailError').text(doc.error || '(sin error)');
-  const contactRef = parseMissingContactFromError(doc.error);
-  if (contactRef && isMissingContactError(doc.error)) {
-    $('#detailContactLinkWrap').show();
-    $('#btnDetailContactLink').data('contactRef', contactRef);
-  } else {
-    $('#detailContactLinkWrap').hide();
-    $('#btnDetailContactLink').removeData('contactRef');
-  }
-  const local = (doc.payload || {}).__local || null;
-  $('#detailLocal').text(local ? JSON.stringify(local, null, 2) : '(sin asiento local)');
-  const payload = Object.assign({}, (doc.payload || {}));
-  delete payload.__local;
-  $('#detailPayload').text(Object.keys(payload).length ? JSON.stringify(payload, null, 2) : '(sin payload)');
-  $('#detailResponse').text(
-    Object.keys(doc.response || {}).length ? JSON.stringify(doc.response, null, 2) : '(sin respuesta)'
-  );
-
-  // Activate error tab if there's an error, otherwise payload
-  if (doc.error) {
-    $('#tabErrorLink').tab('show');
-  } else if (local) {
-    $('#tabLocalLink').tab('show');
-  } else {
-    $('#tabPayloadLink').tab('show');
-  }
-
-  $('#detailModal').modal('show');
-}
-
-// ── Preview ────────────────────────────────────
-function doPreview() {
-  const p = getPayload();
-  if (!validatePayload(p)) return;
-
-  $('#formAlert').empty();
-  $('#resultsZone').show();
-  $('#btnSend').prop('disabled', true);
-  clearLog();
-
-  log('info', `Empresa: <strong>${escHtml($('#selEmpresa option:selected').text())}</strong>`);
-  if (p.proyecto) log('info', `Proyecto: <strong>${escHtml(p.proyecto)}</strong>`);
-  log('info', `Tipo: <strong>${DOC_LABELS[p.document_type]}</strong>`);
-  log('info', `Período: <strong>${p.fecha_desde}</strong> → <strong>${p.fecha_hasta}</strong>`);
-  logSep();
-  log('loading', 'Construyendo documentos, por favor espere&hellip;');
-
-  setBusy('preview', true);
-
-  $.ajax({
-    url: API.preview, method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    data: JSON.stringify(p),
-    success: onPreviewSuccess,
-    error: function(xhr) {
-      const msg = (xhr.responseJSON || {}).detail || xhr.statusText;
-      logSep();
-      log('error', `Error: <strong>${escHtml(msg)}</strong>`);
-    },
-    complete: function() { setBusy('preview', false); }
-  });
-}
-
-function onPreviewSuccess(data) {
-  const batch = data.batch;
-  const docs  = data.documents;
-  currentBatchId = batch.id;
-
-  logSep();
-  log('success', `Lote <strong>#${batch.id}</strong> generado`);
-  log('info',    `Total documentos encontrados: <strong>${batch.total_documents}</strong>`);
-
-  const prev = previewCounts(batch, docs);
-  const builtOk = (batch.summary || {}).built_ok;
-  if (prev.already > 0 && builtOk != null) {
-    log('info', `Construidos correctamente: <strong>${builtOk}</strong>`);
-  }
-  if (prev.ready > 0) {
-    log('success', `Listos para enviar ahora: <strong>${prev.ready}</strong>`);
-  }
-  if (currentDocType === 'caja') {
-    log('info', 'Tras enviar los bills, elige cuáles incluir en el journal de cierre.');
-  }
-  if (prev.already > 0) {
-    log('dim', `Ya enviados (solo informativo, no se reconstruyen ni reenvían): <strong>${prev.already}</strong>`);
-  }
-  if (batch.error_count > 0) {
-    log('error', `Con errores (mapeos faltantes): <strong>${batch.error_count}</strong>`);
-    docs.filter(d => d.status === 'invalid').slice(0, 6).forEach(d => {
-      log('warning',
-        `<span style="color:#888;font-size:11px">${escHtml(d.local_key)}</span>  →  ${escHtml(d.error)}`
-      );
-    });
-    if (batch.error_count > 6) {
-      log('dim', `&hellip; y ${batch.error_count - 6} inválido(s) más — ver tabla abajo`);
-    }
-  }
-
-  updateMetrics(batch, 'preview', docs);
-  renderDocuments(docs);
-
-  $('#logBatchBadge').html(statusBadge(batch.status)).show();
-
-  if (prev.ready > 0) {
-    logSep();
-    const journalNote = prev.journalWaiting > 0
-      ? ' El journal de cierre se activará solo al terminar los bills.'
-      : '';
-    log('label',
-      `Se enviarán <strong>${prev.ready}</strong> documento(s) ahora` +
-      (prev.journalWaiting > 0 ? ` (+ journal de cierre al final).` : '.') +
-      (prev.already > 0 ? ` (${prev.already} ya enviado(s) se omitirán).` : '') +
-      journalNote +
-      ` Presiona <em>Enviar a Alegra</em> para continuar.`
-    );
-    $('#btnSend').prop('disabled', false);
-  } else if (prev.already > 0) {
-    log('warning', 'Todos los documentos del período ya están enviados; no hay nada nuevo que enviar.');
-    $('#btnSend').prop('disabled', true);
-  } else {
-    log('warning', 'No hay documentos válidos. Revisa los mapeos en el administrador Django.');
-    $('#btnSend').prop('disabled', true);
-  }
-
-  loadHistory();
-}
-
-// ── Send ───────────────────────────────────────
-function confirmSend() {
-  const p = getPayload();
-  if (!validatePayload(p)) return;
-
-  const readyN = parseInt($('#metricOk').text()) || 0;
-  const alreadyN = parseInt($('#metricSkipped').text()) || 0;
-  let sendRows = `<tr><td class="text-muted">Se enviarán</td>
-          <td><strong class="text-success">${readyN}</strong> documento(s)</td></tr>`;
-  if (alreadyN > 0) {
-    sendRows += `<tr><td class="text-muted">Ya enviados (omitidos)</td>
-          <td><strong class="text-muted">${alreadyN}</strong></td></tr>`;
-  }
-  $('#confirmSendDetails').html(`
-    <table class="table table-sm table-bordered mb-0" style="font-size:.875rem">
-      <tr><td class="text-muted" style="width:140px">Empresa</td>
-          <td><strong>${escHtml($('#selEmpresa option:selected').text())}</strong></td></tr>
-      <tr><td class="text-muted">Proyecto</td>
-          <td><strong>${escHtml(p.proyecto || '—')}</strong></td></tr>
-      <tr><td class="text-muted">Tipo</td>
-          <td><strong>${DOC_LABELS[currentDocType]}</strong></td></tr>
-      <tr><td class="text-muted">Período</td>
-          <td><strong>${p.fecha_desde} → ${p.fecha_hasta}</strong></td></tr>
-      ${sendRows}
-    </table>
-  `);
-  $('#confirmSendModal').modal('show');
-}
-
-function countSendableDocs(retry_failed) {
-  return (allDocs || []).filter(d =>
-    d.status === 'valid' || (retry_failed && d.status === 'failed')
-  ).length;
-}
-
-function mergeDocUpdate(updated) {
-  if (!updated) return -1;
-  const idx = allDocs.findIndex(d =>
-    (updated.id && d.id === updated.id) || d.local_key === updated.local_key
-  );
-  if (idx >= 0) {
-    allDocs[idx] = Object.assign({}, allDocs[idx], updated);
-  }
-  return idx;
-}
-
-function findNextSendableDoc(retry_failed) {
-  const pending = (allDocs || []).filter(d =>
-    d.status === 'valid' || (retry_failed && d.status === 'failed')
-  );
-  if (!pending.length) return null;
-  const typeOrder = { caja_bill: 0, caja_journal: 1 };
-  pending.sort((a, b) => {
-    const ta = typeOrder[a.document_type] != null ? typeOrder[a.document_type] : 9;
-    const tb = typeOrder[b.document_type] != null ? typeOrder[b.document_type] : 9;
-    if (ta !== tb) return ta - tb;
-    return (a.id || 0) - (b.id || 0);
-  });
-  return pending[0];
-}
-
-function docRowEl(doc) {
-  if (!doc) return $();
-  if (doc.id) {
-    const $byId = $(`#docsBody tr[data-doc-id="${doc.id}"]`);
-    if ($byId.length) return $byId;
-  }
-  const idx = allDocs.findIndex(d => d.local_key === doc.local_key);
-  if (idx >= 0) {
-    return $(`#docsBody tr[data-idx="${idx}"]`);
-  }
-  return $();
-}
-
-function ensureDocRowVisible(doc) {
-  if (!doc) return;
-  let filtered = getFilteredDocs();
-  let filtIdx = filtered.findIndex(d =>
-    (doc.id && d.id === doc.id) || d.local_key === doc.local_key
-  );
-  if (filtIdx < 0 && docsFilter !== 'all') {
-    $('.filter-btn[data-filter="all"]').addClass('active');
-    $('.filter-btn').not('[data-filter="all"]').removeClass('active');
-    docsFilter = 'all';
-    filtered = getFilteredDocs();
-    filtIdx = filtered.findIndex(d =>
-      (doc.id && d.id === doc.id) || d.local_key === doc.local_key
-    );
-  }
-  if (filtIdx < 0) return;
-  const page = Math.floor(filtIdx / DOCS_PER_PAGE) + 1;
-  if (docsPage !== page) {
-    docsPage = page;
-    renderDocsPage();
-  }
-}
-
-function setDocRowSending(doc, on) {
-  const $row = docRowEl(doc);
-  if (!$row.length) return;
-  if (on) {
-    $row.addClass('doc-row-sending').removeClass('doc-row-just-updated');
-    $row.attr('data-status', 'sending');
-    $row.find('td:first').html(statusBadge('sending'));
-  } else {
-    $row.removeClass('doc-row-sending');
-  }
-}
-
-function patchDocRow(doc) {
-  if (!doc) return;
-  mergeDocUpdate(doc);
-  let $row = docRowEl(doc);
-  if (!$row.length) {
-    renderDocsPage();
-    $row = docRowEl(doc);
-  }
-  if (!$row.length) return;
-
-  const rowCls = {
-    invalid: 'doc-row-invalid',
-    failed: 'doc-row-failed',
-    sent: 'doc-row-sent',
-    valid: 'doc-row-valid',
-    skipped: 'doc-row-skipped',
-    pending: 'doc-row-pending',
-  }[doc.status] || '';
-
-  $row.attr('class', rowCls).attr('data-status', doc.status);
-  $row.removeClass('doc-row-sending').addClass('doc-row-just-updated');
-  setTimeout(function() { $row.removeClass('doc-row-just-updated'); }, 1000);
-
-  const hint = docStatusHint(doc);
-  const errorCell = doc.error
-    ? `<span class="error-inline" title="${escHtml(doc.error)}">${escHtml(doc.error)}</span>`
-    : (hint
-      ? `<span class="text-info" style="font-size:11px">${escHtml(hint)}</span>`
-      : '<span class="text-muted" style="font-size:12px">—</span>');
-  const alegraId = doc.alegra_id
-    ? `<code style="font-size:11px">${escHtml(doc.alegra_id)}</code>`
-    : '<span class="text-muted">—</span>';
-
-  $row.find('td').eq(0).html(statusBadge(doc.status, hint));
-  $row.find('td').eq(4).html(alegraId);
-  $row.find('td').eq(5).html(errorCell);
-  const idx = allDocs.findIndex(d =>
-    (doc.id && d.id === doc.id) || d.local_key === doc.local_key
-  );
-  if (idx >= 0) {
-    $row.attr('data-idx', idx);
-    if (doc.id) $row.attr('data-doc-id', doc.id);
-    $row.find('td').eq(6).html(buildDocActionButtons(doc, idx));
-  }
-
-  const wrap = document.getElementById('docsTableWrap');
-  if (wrap && $row.length) {
-    const rowTop = $row[0].offsetTop;
-    const rowBottom = rowTop + $row[0].offsetHeight;
-    if (rowTop < wrap.scrollTop || rowBottom > wrap.scrollTop + wrap.clientHeight) {
-      $row[0].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }
-  }
-}
-
-function updateLiveMetricsDuringSend() {
-  const sent = allDocs.filter(d => d.status === 'sent').length;
-  const failed = allDocs.filter(d => d.status === 'failed').length;
-  const skipped = allDocs.filter(d => d.status === 'skipped').length;
-  $('#metricOk').text(sent);
-  $('#metricOkLabel').text('Enviados');
-  $('#metricErr').text(failed);
-  $('#metricErrLabel').text('Fallidos');
-  $('#metricSkipped').text(skipped);
-}
-
-function updateSendProgressUI(processed, planned, currentDoc) {
-  const pct = planned ? Math.min(100, Math.round((processed / planned) * 100)) : 0;
-  const label = planned
-    ? `${processed} de ${planned} procesado(s) · ${pct}%`
-    : `${processed} procesado(s)`;
-  $('#sendProgressFill, #sendLiveFill').css('width', pct + '%');
-  $('#sendProgressLabel').text(label);
-  $('#sendLiveCounter').text(planned ? `${processed} / ${planned}` : String(processed));
-  if (currentDoc && currentDoc.local_key) {
-    $('#sendLiveText').html(
-      'Enviando <span class="send-live-key">' + escHtml(currentDoc.etiqueta || currentDoc.local_key) + '</span>…'
-    );
-  } else if (processed >= planned && planned > 0) {
-    $('#sendLiveText').text('Finalizando…');
-  }
-}
-
-function showSendLiveUI(show) {
-  if (show) {
-    $('#sendLiveStrip, #sendProgressBar').show();
-    $('#resultsZone').show();
-    $('#metricOkLabel').text('Enviados');
-    $('#metricErrLabel').text('Fallidos');
-  } else {
-    $('#sendLiveStrip').hide();
-    $('#sendProgressLabel').text('');
-  }
-}
-
-function doSend() {
-  $('#confirmSendModal').modal('hide');
-
-  const retry_failed = true;
-  const p = Object.assign(getPayload(), { retry_failed });
-
-  clearLog();
-  log('loading', 'Iniciando envío a Alegra&hellip;');
-  log('info', `Empresa: <strong>${escHtml($('#selEmpresa option:selected').text())}</strong>`);
-  if (p.proyecto) log('info', `Proyecto: <strong>${escHtml(p.proyecto)}</strong>`);
-  logSep();
-
-  const plannedTotal = sendPlanTotal(allDocs, retry_failed);
-
-  setBusy('send', true);
-  showSendLiveUI(true);
-  $('#sendProgressFill, #sendLiveFill').css('width', '0%');
-  updateSendProgressUI(0, plannedTotal, null);
-  $('#sendLiveText').text('Preparando envío…');
-
-  let processedSoFar = 0;
-
-  function finishSend(data) {
-    setBusy('send', false);
-    showSendLiveUI(false);
-    $('#sendProgressBar').hide();
-    onSendSuccess(data);
-  }
-
-  function failSend(xhr) {
-    setBusy('send', false);
-    showSendLiveUI(false);
-    $('#sendProgressBar').hide();
-    const msg = (xhr.responseJSON || {}).detail || xhr.statusText;
-    logSep();
-    log('error', `Error: <strong>${escHtml(msg)}</strong>`);
-    if (currentBatchId) {
-      log('warning', 'Puede reintentar; los documentos ya enviados no se duplican.');
-      loadBatchDetail(currentBatchId);
-    }
-  }
-
-  function syncDocsFromSendResponse(data) {
-    if (!data.documents || !data.documents.length) return;
-    allDocs = data.documents;
-    if (data.document) patchDocRow(data.document);
-    (allDocs || []).filter(d => d.document_type === 'caja_journal').forEach(j => {
-      if (!data.document || j.id !== data.document.id) patchDocRow(j);
-    });
-    refreshCajaJournalPicker();
-  }
-
-  function sendOne(batchId) {
-    const nextDoc = findNextSendableDoc(retry_failed);
-    if (nextDoc) {
-      ensureDocRowVisible(nextDoc);
-      setDocRowSending(nextDoc, true);
-      updateSendProgressUI(processedSoFar, plannedTotal, nextDoc);
-    }
-
-    $.ajax({
-      url: `${API.batches}${batchId}/send-one`,
-      method: 'POST',
-      contentType: 'application/json',
-      headers: { 'X-CSRFToken': CSRF },
-      data: JSON.stringify({ retry_failed }),
-      success: function(data) {
-        currentBatchId = (data.batch || {}).id || batchId;
-        currentBatchStatus = (data.batch || {}).status;
-        if (data.document) {
-          if (nextDoc) setDocRowSending(nextDoc, false);
-          syncDocsFromSendResponse(data);
-          if (!data.documents) patchDocRow(data.document);
-          processedSoFar++;
-          updateSendProgressUI(processedSoFar, plannedTotal, null);
-          const st = data.document.status || '';
-          const lvl = st === 'sent' ? 'success' : (st === 'failed' ? 'error' : 'dim');
-          log(lvl, `[${processedSoFar}/${plannedTotal}] ${escHtml(data.document.local_key)} → ${escHtml(st)}`);
-          updateLiveMetricsDuringSend();
-        }
-        if (data.stopped_on_error) {
-          if (data.documents) {
-            allDocs = data.documents;
-            renderDocuments(allDocs);
-          }
-          log('error', 'Envío detenido: corrija el error antes de continuar con el resto del lote.');
-          $('#sendLiveText').text('Envío detenido por error');
-          finishSend(data);
-          return;
-        }
-        if (data.complete) {
-          if (data.documents) {
-            allDocs = data.documents;
-            renderDocuments(allDocs);
-          }
-          $('#sendLiveText').text('Envío completado');
-          $('#sendLiveFill, #sendProgressFill').css('width', '100%');
-          finishSend(data);
-        } else {
-          sendOne(batchId);
-        }
-      },
-      error: function(xhr) {
-        if (nextDoc) setDocRowSending(nextDoc, false);
-        failSend(xhr);
-      },
-    });
-  }
-
-  function startSequential(batchId) {
-    const n = plannedTotal || countSendableDocs(retry_failed);
-    log('loading', `Enviando <strong>${n}</strong> documento(s) — ver progreso en la tabla.`);
-    if (currentDocType === 'caja') {
-      log('info', 'Tras enviar bills, usa el panel «Armar journal de caja» para elegir cuáles cerrar.');
-    }
-    $('#sendLiveText').text('Iniciando envío…');
-    sendOne(batchId);
-  }
-
-  const useBatchSend = currentBatchId != null && ['preview', 'processing'].includes(String(currentBatchStatus || ''));
-  if (useBatchSend) {
-    if (!plannedTotal) {
-      setBusy('send', false);
-      showSendLiveUI(false);
-      log('warning', 'No hay documentos válidos para enviar.');
-      return;
-    }
-    startSequential(currentBatchId);
-    return;
-  }
-
-  log('loading', 'Generando lote antes de enviar&hellip;');
-  $.ajax({
-    url: API.preview,
-    method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    data: JSON.stringify(getPayload()),
-    success: function(data) {
-      onPreviewSuccess(data);
-      if (!countSendableDocs(retry_failed)) {
-        setBusy('send', false);
-        showSendLiveUI(false);
-        log('warning', 'No hay documentos válidos para enviar.');
-        return;
-      }
-      startSequential(currentBatchId);
-    },
-    error: failSend,
-  });
-}
-
-function onSendSuccess(data) {
-  const batch = data.batch;
-  const docs  = data.documents;
-  const sum   = batch.summary || {};
-
-  logSep();
-  log('success', `Lote <strong>#${batch.id}</strong> procesado`);
-
-  if (batch.success_count > 0) log('success', `Enviados exitosamente: <strong>${batch.success_count}</strong>`);
-  if (batch.error_count > 0) {
-    log('error', `Fallidos: <strong>${batch.error_count}</strong>`);
-    docs.filter(d => d.status === 'failed').slice(0, 5).forEach(d => {
-      log('warning',
-        `<span style="color:#888;font-size:11px">${escHtml(d.local_key)}</span>  →  ${escHtml(d.error)}`
-      );
-    });
-    if (batch.error_count > 5) log('dim', `&hellip; y ${batch.error_count - 5} fallido(s) más`);
-  }
-  if (sum.skipped > 0) log('dim', `Omitidos (ya estaban enviados): <strong>${sum.skipped}</strong>`);
-
-  logSep();
-  const finalMsg = data.stopped_on_error
-    ? ['error', 'Envío detenido por error. Corrija el documento fallido y reintente el lote.']
-    : ({
-    done:    ['success', '¡Todos los documentos enviados exitosamente!'],
-    partial: ['warning', 'Envío parcial — algunos documentos fallaron. Revisa la tabla.'],
-    failed:  ['error',   'El envío falló. Revisa los errores en la tabla.'],
-  }[batch.status] || ['info', `Estado: ${batch.status}`]);
-  log(finalMsg[0], `<strong>${finalMsg[1]}</strong>`);
-
-  $('#logBatchBadge').html(statusBadge(batch.status)).show();
-  updateMetrics(batch, 'send');
-  renderDocuments(docs);
-  loadHistory();
-}
-
-// ── Contact sync ───────────────────────────────
-function doContactSync() {
-  const empresa = $('#selEmpresa').val();
-  if (!empresa) { warn('Selecciona una empresa primero.'); return; }
-
-  const runId = beginContactSyncRun();
-  let lastProgress = null;
-  let stepRetries = 0;
-  let stepErrors = 0;
-
-  $('#resultsZone').show();
-  clearLog();
-  log('loading', 'Iniciando sincronizacion de contactos por pasos…');
-  log('info', 'Cada paso es una peticion corta; un fallo no invalida los pasos ya hechos.');
-
-  setBusy('contactSync', true);
-  $('#contactProgressBar').show();
-  $('#contactProgressFill').css('width', '0%');
-
-  function renderProgress(data) {
-    if (!isContactSyncRunActive(runId)) return;
-    lastProgress = data;
-    if (data.phase === 'alegra' || data.stage === 'alegra') {
-      $('#contactProgressFill').css('width', '25%');
-      const t = data.alegra_type ? ` (${escHtml(data.alegra_type)})` : '';
-      log('dim', `Cargando contactos de Alegra${t}… <strong>${data.alegra_loaded}</strong> cargados`);
-      return;
-    }
-    const pct = Math.max(0, Math.min(100, data.percent || 0));
-    $('#contactProgressFill').css('width', pct + '%');
-    log('dim', `Progreso: <strong>${pct}%</strong> (${data.processed}/${data.total_local}) · etapa: <strong>${escHtml(data.stage || '')}</strong>`);
-  }
-
-  function finish(data) {
-    if (!isContactSyncRunActive(runId)) return;
-    if (_contactSyncTimer) { clearTimeout(_contactSyncTimer); _contactSyncTimer = null; }
-    logSep();
-    if (stepErrors > 0) {
-      log('warning', 'Completado con errores previos en algunos pasos (ver registro arriba).');
-    }
-    log('success', `Contactos en Alegra: <strong>${data.alegra_total}</strong>`);
-    log('success', `Mapeos nuevos: <strong>${data.mapped_new}</strong>`);
-    if (data.mapped_updated > 0) log('info', `Mapeos actualizados: <strong>${data.mapped_updated}</strong>`);
-    if (data.unmatched_count > 0) {
-      log('warning', `Sin match en Alegra: <strong>${data.unmatched_count}</strong> terceros locales`);
-      (data.unmatched || []).slice(0, 8).forEach(u => {
-        log('dim',
-          `<span style="color:#888;font-size:11px">${escHtml(u.identification)}</span> &nbsp;` +
-          `<span style="color:#ce9178">${escHtml(u.name)}</span> &nbsp;` +
-          `<span style="color:#555;font-size:10px">${escHtml(u.model)}</span>`
-        );
-      });
-      if (data.unmatched_count > 8) log('dim', `&hellip; y ${data.unmatched_count - 8} más sin match`);
-      logSep();
-      log('label', 'Para los sin match: créalos en Alegra con el mismo número de identificación y vuelve a sincronizar.');
-    } else {
-      logSep();
-      log('success', '¡Todos los terceros locales tienen contacto en Alegra!');
-    }
-    renderUnmatched(data.unmatched || []);
-    $('#contactProgressFill').css('width', '100%');
-    setTimeout(() => $('#contactProgressBar').hide(), 800);
-    setBusy('contactSync', false);
-  }
-
-  function onContactSyncStepFail(xhr) {
-    if (!isContactSyncRunActive(runId) || isContactSyncXhrCancelled(xhr)) return;
-    const ctx = contactSyncStepContext(lastProgress);
-    const detail = formatContactSyncError(xhr);
-
-    if (isContactSyncStepRetriable(xhr) && stepRetries < CONTACT_SYNC_STEP_RETRIES) {
-      stepRetries += 1;
-      const wait = 1500 * stepRetries;
-      log('warning', `Paso con problema: <strong>${detail}</strong> · ${escHtml(ctx)} · reintento ${stepRetries}/${CONTACT_SYNC_STEP_RETRIES}`);
-      scheduleContactSyncLoop(runId, runStep, wait);
-      return;
-    }
-
-    stepRetries = 0;
-    stepErrors += 1;
-    logSep();
-    log('error', `Paso detenido (no es el resultado final del proceso): <strong>${detail}</strong>`);
-    log('dim', `Contexto: ${escHtml(ctx)}`);
-    log('info', 'Puedes volver a sincronizar; los pasos ya guardados en servidor se conservan en cache.');
-    setBusy('contactSync', false);
-  }
-
-  function runStep() {
-    if (!isContactSyncRunActive(runId)) return;
-    contactSyncAjax(runId, empresa, 'step').done(function(stepData) {
-      if (!isContactSyncRunActive(runId)) return;
-      stepRetries = 0;
-      renderProgress(stepData);
-      if (stepData.status === 'done') return finish(stepData);
-      scheduleContactSyncLoop(runId, runStep, 50);
-    }).fail(onContactSyncStepFail);
-  }
-
-  function startOrResume() {
-    contactSyncAjax(runId, empresa, 'status').done(function(st) {
-      if (!isContactSyncRunActive(runId)) return;
-      const canResume = st && st.status === 'running' && (
-        (st.phase === 'alegra' && (st.alegra_loaded || 0) > 0) ||
-        (st.phase === 'local' && (st.processed || 0) > 0)
-      );
-      if (canResume) {
-        log('info', 'Reanudando sincronizacion (' + escHtml(contactSyncStepContext(st)) + ')…');
-        renderProgress(st);
-        runStep();
-        return;
-      }
-      contactSyncAjax(runId, empresa, 'start').done(function(data) {
-        if (!isContactSyncRunActive(runId)) return;
-        log('info', 'Estado inicial listo. Recorriendo pasos…');
-        renderProgress(data);
-        runStep();
-      }).fail(function(xhr) {
-        if (!isContactSyncRunActive(runId) || isContactSyncXhrCancelled(xhr)) return;
-        logSep();
-        log('error', `No se pudo iniciar: <strong>${formatContactSyncError(xhr)}</strong>`);
-        $('#contactProgressBar').hide();
-        setBusy('contactSync', false);
-      });
-    }).fail(function() {
-      contactSyncAjax(runId, empresa, 'start').done(function(data) {
-        if (!isContactSyncRunActive(runId)) return;
-        renderProgress(data);
-        runStep();
-      }).fail(function(xhr) {
-        log('error', `No se pudo iniciar: <strong>${formatContactSyncError(xhr)}</strong>`);
-        setBusy('contactSync', false);
-      });
-    });
-  }
-
-  startOrResume();
-}
-
-function renderUnmatched(unmatched) {
-  if (!unmatched.length) {
-    $('#unmatchedPanel').hide();
-    return;
-  }
-  lastUnmatched = unmatched.slice();
-  const tbody = $('#unmatchedBody').empty();
-  unmatched.forEach((u, idx) => {
-    tbody.append(`
-      <tr>
-        <td><code style="font-size:11px">${escHtml(u.identification)}</code></td>
-        <td>${escHtml(u.name)}</td>
-        <td><small class="text-muted">${escHtml(u.model.replace('andinasoft.',''))}</small></td>
-        <td class="text-center">
-          <button class="btn btn-sm btn-outline-success" style="padding:2px 10px;font-size:12px"
-            onclick="openManualContactLink(${idx})">
-            Enlazar
-          </button>
-        </td>
-      </tr>`);
-  });
-  $('#unmatchedCount').text(unmatched.length);
-  $('#unmatchedPanel').show();
-}
-
-function openManualContactLink(idx) {
-  const empresaSel = $('#selEmpresa').val();
-  const u = (idx !== undefined && idx !== null) ? lastUnmatched[idx] : null;
-  openManualContactLinkWithRef(u, empresaSel);
-}
-
-function openManualContactLinkFromCurrentDoc() {
-  const ref = $('#btnDetailContactLink').data('contactRef');
-  if (!ref) return;
-  $('#detailModal').modal('hide');
-  openManualContactLinkWithRef(ref, $('#selEmpresa').val());
 }
 
 function openManualContactLinkWithRef(u, empresaSel) {
@@ -3112,382 +2765,11 @@ function validateAlegraId() {
   }, 450);
 }
 
-// ── Reference sync ─────────────────────────────
-function doReferenceSync() {
-  const empresa = $('#selEmpresa').val();
-  if (!empresa) { warn('Selecciona una empresa primero.'); return; }
-
-  $('#resultsZone').show();
-  clearLog();
-  log('loading', 'Conectando con Alegra para obtener datos de referencia&hellip;');
-  log('info', 'Consultando: bancos, categorías, centros de costo, numeraciones&hellip;');
-
-  setBusy('refSync', true);
-
-  $.ajax({
-    url: API.refSync, method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    data: JSON.stringify({ empresa }),
-    success: function(data) {
-      logSep();
-      log('success', 'Sincronización completada');
-      if (data.banks)        log('info', `Bancos encontrados: <strong>${(data.banks||[]).length}</strong>`);
-      if (data.categories)   log('info', `Categorías: <strong>${(data.categories||[]).length}</strong>`);
-      if (data.cost_centers) log('info', `Centros de costo: <strong>${(data.cost_centers||[]).length}</strong>`);
-      if (data.numerations)  log('info', `Numeraciones: <strong>${(data.numerations||[]).length}</strong>`);
-      logSep();
-      log('label', 'Usa estos IDs para completar los mapeos en el panel de administración Django.');
-    },
-    error: function(xhr) {
-      const msg = (xhr.responseJSON || {}).detail || xhr.statusText;
-      logSep();
-      log('error', `Error en sincronización: <strong>${escHtml(msg)}</strong>`);
-    },
-    complete: function() { setBusy('refSync', false); }
-  });
-}
-
-// ── Batch history ──────────────────────────────
-function loadHistory() {
-  const empresa = $('#selEmpresa').val();
-  const params = new URLSearchParams();
-  if (empresa) params.set('empresa', empresa);
-  if (currentDocType) params.set('document_type', currentDocType);
-  const qs = params.toString();
-  const url = API.batches + (qs ? `?${qs}` : '');
-
-  $.get(url, function(data) {
-    historyBatches = data.batches || [];
-    historyPage = 1;
-    renderHistory();
-  }).fail(function() {
-    $('#historyBody').html(
-      '<tr><td colspan="13" class="text-center text-danger py-3"><i class="fas fa-exclamation-circle mr-2"></i>Error cargando historial</td></tr>'
-    );
-  });
-}
-
-function canDeleteBatch(batch) {
-  if (!batch) return false;
-  return batch.status === 'preview' || batch.status === 'processing';
-}
-
-function clearLoadedBatchIfDeleted(deletedIds) {
-  if (!deletedIds || !currentBatchId || deletedIds.indexOf(currentBatchId) < 0) return;
-  currentBatchId = null;
-  currentBatchStatus = null;
-  allDocs = [];
-  renderDocuments([]);
-  $('#resultsZone').hide();
-  $('#logBatchBadge').hide();
-}
-
-function reportBatchDeleteResult(data, singleLabel) {
-  const n = parseInt(data.deleted || 0, 10);
-  const skipped = parseInt(data.skipped || 0, 10);
-  clearLoadedBatchIfDeleted(data.ids || []);
-  if (n > 0) {
-    log('success', singleLabel || `Se eliminaron <strong>${n}</strong> lote(s) en vista previa.`);
-  } else {
-    log('info', 'No había lotes elegibles para eliminar (se conservan los que ya tienen envíos o fallos en Alegra).');
-  }
-  if (skipped > 0) {
-    log('dim', `Se omitieron <strong>${skipped}</strong> lote(s) con documentos ya enviados o fallidos.`);
-  }
-  loadHistory();
-}
-
-function deletePreviewBatches() {
-  const empresa = $('#selEmpresa').val();
-  const scope = empresa ? `la empresa seleccionada` : 'todas las empresas';
-  if (!confirm(`¿Eliminar lotes en vista previa de ${scope}?\n\nSe borran solo los que no tienen envíos ni fallos reales en Alegra.`)) {
-    return;
-  }
-  $.ajax({
-    url: API.deletePreviewBatches,
-    method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    data: JSON.stringify({ empresa: empresa || '' }),
-    success: function(data) {
-      reportBatchDeleteResult(data);
-    },
-    error: function(xhr) {
-      const msg = (xhr.responseJSON || {}).detail || xhr.statusText || 'Error';
-      log('error', `No se pudieron eliminar las vistas previa: <strong>${escHtml(msg)}</strong>`);
-    },
-  });
-}
-
-function deleteOneBatch(batchId) {
-  if (!confirm(`¿Eliminar el lote #${batchId}?\n\nSolo se permite si no tiene documentos enviados o fallidos en Alegra.`)) {
-    return;
-  }
-  $.ajax({
-    url: API.deletePreviewBatches,
-    method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    data: JSON.stringify({ batch_id: batchId }),
-    success: function(data) {
-      const n = parseInt(data.deleted || 0, 10);
-      if (n > 0) {
-        reportBatchDeleteResult(data, `Lote <strong>#${batchId}</strong> eliminado.`);
-      } else {
-        log('info', `No se pudo eliminar el lote #${batchId} (tiene envíos o fallos en Alegra).`);
-        loadHistory();
-      }
-    },
-    error: function(xhr) {
-      const msg = (xhr.responseJSON || {}).detail || xhr.statusText || 'Error';
-      log('error', `Error al eliminar lote #${batchId}: <strong>${escHtml(msg)}</strong>`);
-    },
-  });
-}
-
-function renderHistory() {
-  const tbody = $('#historyBody').empty();
-  const total = (historyBatches || []).length;
-  if (!total) {
-    tbody.append('<tr><td colspan="13" class="text-center text-muted py-3">No hay lotes registrados</td></tr>');
-    $('#histPageLabel').text('—');
-    $('#histPrev').prop('disabled', true);
-    $('#histNext').prop('disabled', true);
-    return;
-  }
-  const pages = Math.max(1, Math.ceil(total / HISTORY_PER_PAGE));
-  historyPage = Math.max(1, Math.min(historyPage, pages));
-  const start = (historyPage - 1) * HISTORY_PER_PAGE;
-  const items = historyBatches.slice(start, start + HISTORY_PER_PAGE);
-
-  $('#histPageLabel').text(`Página ${historyPage} / ${pages} · ${total} item(s)`);
-  $('#histPrev').prop('disabled', historyPage <= 1);
-  $('#histNext').prop('disabled', historyPage >= pages);
-
-  items.forEach(b => {
-    const sum = b.summary || {};
-    const skipped = parseInt(sum.skipped || 0) || 0;
-    const sentAttempts = (b.status === 'preview' || b.status === 'pending')
-      ? '—'
-      : Math.max(0, (parseInt(b.total_documents || 0) || 0) - skipped);
-    const okAlegra = (b.status === 'preview' || b.status === 'pending') ? '—' : (parseInt(b.success_count || 0) || 0);
-    const sentError = (b.status === 'preview' || b.status === 'pending')
-      ? '—'
-      : Math.max(0, (parseInt(sentAttempts || 0) || 0) - (parseInt(okAlegra || 0) || 0));
-
-    const totalCell = (b.status === 'preview' || b.status === 'pending')
-      ? `<small>${b.total_documents}</small>`
-      : `<small>
-          <span class="font-weight-bold">${b.total_documents}</span>
-          <span class="text-muted" style="font-size:11px">
-            (<span class="text-primary" title="Enviados (intentos)">Env ${sentAttempts}</span>
-            · <span class="text-success" title="OK en Alegra">OK ${okAlegra}</span>
-            · <span class="text-danger" title="Enviados con error">Err ${sentError}</span>)
-          </span>
-        </small>`;
-    const createdBy = (b.created_by || '').trim() || '—';
-    tbody.append(`
-      <tr onclick="loadBatchDetail(${b.id})" title="Ver lote #${b.id}">
-        <td><small class="text-muted">#${b.id}</small></td>
-        <td><small>${escHtml(b.empresa_nombre || b.empresa)}</small></td>
-        <td><small>${escHtml(b.proyecto || '—')}</small></td>
-        <td><small>${escHtml(DOC_LABELS[b.document_type] || b.document_type)}</small></td>
-        <td><small style="font-family:monospace">${b.fecha_desde} → ${b.fecha_hasta}</small></td>
-        <td>${statusBadge(b.status)}</td>
-        <td class="text-center">${totalCell}</td>
-        <td class="text-center"><small class="font-weight-bold text-primary">${sentAttempts}</small></td>
-        <td class="text-center"><small class="font-weight-bold text-success">${okAlegra}</small></td>
-        <td class="text-center"><small class="font-weight-bold text-danger">${sentError}</small></td>
-        <td><small class="text-muted">${escHtml(createdBy)}</small></td>
-        <td><small class="text-muted">${escHtml(b.created_at)}</small></td>
-        <td class="text-center">
-          <div class="d-flex justify-content-center" style="gap:4px">
-            <button type="button" class="btn btn-xs btn-outline-secondary" style="padding:1px 8px;font-size:11px"
-              onclick="event.stopPropagation(); loadBatchDetail(${b.id})" title="Ver lote">
-              <i class="fas fa-search"></i>
-            </button>
-            ${canDeleteBatch(b) ? `
-            <button type="button" class="btn btn-xs btn-outline-danger" style="padding:1px 8px;font-size:11px"
-              onclick="event.stopPropagation(); deleteOneBatch(${b.id})" title="Eliminar lote">
-              <i class="fas fa-trash-alt"></i>
-            </button>` : ''}
-          </div>
-        </td>
-      </tr>`);
-  });
-}
-
-function histGo(delta) {
-  historyPage = historyPage + (delta || 0);
-  renderHistory();
-}
-
-function loadBatchDetail(batchId) {
-  $.get(`${API.batches}${batchId}`, function(data) {
-    const batch = data.batch;
-    const docs  = data.documents;
-    currentBatchId = batch.id;
-    currentBatchStatus = batch.status;
-
-    // Mirror form to match this batch
-    if (batch.empresa)       $('#selEmpresa').val(batch.empresa);
-    if (batch.proyecto)      $('#selProyecto').val(batch.proyecto);
-    if (batch.document_type) {
-      currentDocType = batch.document_type;
-      $('.doc-type-btn').removeClass('active');
-      $(`.doc-type-btn[data-type="${batch.document_type}"]`).addClass('active');
-      selectDocType($('.doc-type-btn.active')[0]);
-    }
-    if (batch.summary && batch.summary.caja_id) {
-      loadCajasForEmpresa();
-      $('#selCaja').val(String(batch.summary.caja_id));
-    }
-    $('#fechaDesde').val(batch.fecha_desde);
-    $('#fechaHasta').val(batch.fecha_hasta);
-
-    $('#resultsZone').show();
-    clearLog();
-    log('info', `Cargando lote <strong>#${batch.id}</strong>`);
-    log('info', `Estado: <strong>${(STATUS_CFG[batch.status]||{}).label || batch.status}</strong>`);
-    log('info', `Total: <strong>${batch.total_documents}</strong> documentos`);
-    if (batch.success_count) log('success', `Exitosos: <strong>${batch.success_count}</strong>`);
-    if (batch.error_count)   log('error',   `Con error: <strong>${batch.error_count}</strong>`);
-
-    $('#logBatchBadge').html(statusBadge(batch.status)).show();
-    renderDocuments(docs);
-
-    const mode = (batch.status === 'preview') ? 'preview' : 'send';
-    updateMetrics(batch, mode, docs);
-    const prev = previewCounts(batch, docs);
-
-    if (batch.status === 'preview') {
-      if (prev.ready) log('success', `Listos para enviar: <strong>${prev.ready}</strong>`);
-      if (prev.already) log('dim', `Ya enviados: <strong>${prev.already}</strong>`);
-    }
-
-    if (batch.status === 'preview' && prev.ready > 0) {
-      $('#btnSend').prop('disabled', false);
-      log('label', 'Puedes enviar este lote a Alegra desde el botón de arriba.');
-    }
-
-    $('html,body').animate({ scrollTop: $('#resultsZone').offset().top - 70 }, 350);
-  }).fail(function() {
-    log('error', 'No se pudo cargar el detalle del lote.');
-  });
-}
-
 function isMissingContactError(err) {
   const e = (err || '');
   return e.includes('tipo "contact"')
     || e.includes('accounting.partners')
     || (e.includes('índice Alegra') && e.includes('identification='));
 }
-
-function bulkCreateMissingContacts() {
-  if (!currentBatchId) {
-    warn('Primero genera o abre un lote (vista previa).');
-    return;
-  }
-  const missing = (allDocs || []).filter(
-    d => (d.status === 'invalid' || d.status === 'failed') && isMissingContactError(d.error)
-  ).length;
-  if (!missing) {
-    warn('Este lote no tiene errores por contacto faltante.');
-    return;
-  }
-  logSep();
-  log('loading', `Creando terceros faltantes en Alegra (lote <strong>#${currentBatchId}</strong>)…`);
-  $.ajax({
-    url: API.bulkCreateContacts,
-    method: 'POST',
-    contentType: 'application/json',
-    headers: { 'X-CSRFToken': CSRF },
-    data: JSON.stringify({ batch_id: currentBatchId }),
-  }).done(res => {
-    log('success', `Candidatos: <strong>${res.candidates}</strong>`);
-    if (res.found_existing) log('info', `Ya existían en Alegra: <strong>${res.found_existing}</strong>`);
-    if (res.created) log('success', `Creados en Alegra: <strong>${res.created}</strong>`);
-    log('success', `Mapeos creados: <strong>${res.mapped}</strong>`);
-    if (res.skipped_already_mapped) log('dim', `Omitidos (ya mapeados): <strong>${res.skipped_already_mapped}</strong>`);
-    if ((res.errors || []).length) {
-      log('warning', `Errores: <strong>${res.errors.length}</strong> (ver primeros 5)`);
-      (res.errors || []).slice(0, 5).forEach(e => {
-        log('warning', `${escHtml(e.local_model)} pk=${escHtml(e.local_pk)} → ${escHtml(e.error)}`);
-      });
-    } else {
-      log('success', 'Sin errores creando terceros.');
-    }
-    logSep();
-    log('label', 'Ahora vuelve a correr “Vista previa” para validar el lote.');
-  }).fail(xhr => {
-    const msg = (xhr.responseJSON || {}).detail || xhr.statusText;
-    log('error', `Error creando terceros: <strong>${escHtml(msg)}</strong>`);
-  });
-}
-
-function showMissingInAlegra() {
-  if (!currentBatchId) {
-    warn('Primero genera o abre un lote (vista previa).');
-    return;
-  }
-  $('#missingAlegraBody').html('<tr><td colspan="4" class="text-muted text-center py-3">Cargando…</td></tr>');
-  $('#missingAlegraModal').modal('show');
-  $.get(`${API.missingInAlegra}?batch_id=${encodeURIComponent(currentBatchId)}`)
-    .done(res => {
-      const items = res.missing || [];
-      if (!items.length) {
-        $('#missingAlegraBody').html('<tr><td colspan="4" class="text-success text-center py-3">No hay terceros faltantes en Alegra para este lote.</td></tr>');
-        return;
-      }
-      const rows = items.map(it => {
-        const refs = (it.refs || []).slice(0, 3).map(r => `${escHtml(r.source_model || '')}:${escHtml(String(r.source_pk || ''))}`).join('<br/>');
-        const origin = escHtml(it.local_model || '');
-        const name = escHtml(it.name || '');
-        const ident = escHtml(it.identification || '');
-        return `
-          <tr>
-            <td style="font-family:monospace">${ident}</td>
-            <td>${name || '<span class="text-muted">—</span>'}</td>
-            <td><small class="text-muted">${origin}</small></td>
-            <td><small class="text-muted">${refs || '—'}</small></td>
-          </tr>`;
-      }).join('');
-      $('#missingAlegraBody').html(rows);
-      logSep();
-      log('warning', `Los siguientes terceros no existen en Alegra (sin duplicados): <strong>${items.length}</strong>. Créalos primero y vuelve a intentar.`);
-    })
-    .fail(xhr => {
-      const msg = (xhr.responseJSON || {}).detail || xhr.statusText;
-      $('#missingAlegraBody').html(`<tr><td colspan="4" class="text-danger text-center py-3">Error: ${escHtml(msg)}</td></tr>`);
-    });
-}
-
-// ── Busy state ─────────────────────────────────
-function setBusy(op, busy) {
-  const cfgs = {
-    preview:      ['btnPreview',      '<i class="fas fa-eye mr-1"></i>Vista previa',                     '<i class="fas fa-spinner fa-spin mr-1"></i>Calculando&hellip;'],
-    send:         ['btnSend',         '<i class="fas fa-paper-plane mr-1"></i>Enviar a Alegra',           '<i class="fas fa-spinner fa-spin mr-1"></i>Enviando&hellip;'],
-    contactSync:  ['btnContactSync',  '<i class="fas fa-users mr-1"></i>Sincronizar contactos',           '<i class="fas fa-spinner fa-spin mr-1"></i>Sincronizando&hellip;'],
-    refSync:      ['btnRefSync',      '<i class="fas fa-database mr-1"></i>Sincronizar referencias',      '<i class="fas fa-spinner fa-spin mr-1"></i>Sincronizando&hellip;'],
-  };
-  const [btnId, idleHtml, busyHtml] = cfgs[op] || [];
-  if (!btnId) return;
-  $('#' + btnId).prop('disabled', busy).html(busy ? busyHtml : idleHtml);
-}
-
-// ── Init ───────────────────────────────────────
-$(function() {
-  // Default dates = current month
-  const today = new Date();
-  const fmt   = d => d.toISOString().split('T')[0];
-  $('#fechaDesde').val(fmt(new Date(today.getFullYear(), today.getMonth(), 1)));
-  $('#fechaHasta').val(fmt(new Date(today.getFullYear(), today.getMonth() + 1, 0)));
-
-  // Set initial proyectoRequired visibility
-  selectDocType($('.doc-type-btn[data-type="receipt"]')[0]);
-
-  loadHistory();
-});
 </script>
 {% endblock %}

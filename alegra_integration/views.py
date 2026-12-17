@@ -49,9 +49,85 @@ from alegra_integration.webhook_inbound_status import (
 
 @login_required
 def dashboard(request):
+    empresas_alegra = [
+        {
+            'Nit': e.Nit,
+            'nombre': e.nombre,
+            'tiene_credenciales': bool((getattr(e, 'alegra_token', '') or '').strip()),
+        }
+        for e in empresas.objects.filter(alegra_enabled=True).order_by('nombre')
+    ]
     return render(request, 'alegra_integration/dashboard.html', {
-        'empresas': empresas.objects.filter(alegra_enabled=True).order_by('nombre'),
+        'empresas': empresas_alegra,
         'proyectos': proyectos.objects.filter(activo=True).order_by('proyecto'),
+    })
+
+
+BATCH_STATUS_LABELS = {
+    AlegraSyncBatch.STATUS_PENDING: ('Borrador', 'secondary'),
+    AlegraSyncBatch.STATUS_PREVIEW: ('Borrador', 'secondary'),
+    AlegraSyncBatch.STATUS_PROCESSING: ('Sin terminar', 'info'),
+    AlegraSyncBatch.STATUS_DONE: ('Completo', 'success'),
+    AlegraSyncBatch.STATUS_PARTIAL: ('Con errores', 'warning'),
+    AlegraSyncBatch.STATUS_FAILED: ('Falló', 'danger'),
+}
+
+
+@login_required
+@require_http_methods(['GET'])
+def batches_page(request):
+    """Historial de lotes enviados a Alegra (página aparte de la pantalla de envío)."""
+    empresa_id = (request.GET.get('empresa') or '').strip()
+    tipo = (request.GET.get('tipo') or '').strip()
+    estado = (request.GET.get('estado') or '').strip()
+
+    qs = AlegraSyncBatch.objects.select_related('empresa', 'proyecto', 'created_by').order_by('-created_at')
+    if empresa_id:
+        qs = qs.filter(empresa_id=empresa_id)
+    if tipo:
+        qs = qs.filter(document_type=tipo)
+    if estado == 'borrador':
+        qs = qs.filter(status__in=(AlegraSyncBatch.STATUS_PREVIEW, AlegraSyncBatch.STATUS_PENDING))
+    elif estado:
+        qs = qs.filter(status=estado)
+
+    page = Paginator(qs, 20).get_page(request.GET.get('page'))
+    tipos = dict(AlegraSyncBatch.DOCUMENT_TYPES)
+    rows = []
+    for b in page.object_list:
+        label, tone = BATCH_STATUS_LABELS.get(b.status, (b.status, 'secondary'))
+        es_borrador = b.status in (AlegraSyncBatch.STATUS_PREVIEW, AlegraSyncBatch.STATUS_PENDING)
+        summary = b.summary if isinstance(b.summary, dict) else {}
+        rows.append({
+            'batch': b,
+            'tipo': tipos.get(b.document_type, b.document_type),
+            'alcance': b.proyecto_id or (f"Caja {summary.get('caja_id')}" if summary.get('caja_id') else ''),
+            'estado_label': label,
+            'estado_tone': tone,
+            'es_borrador': es_borrador,
+            'puede_descartar': b.status in (AlegraSyncBatch.STATUS_PREVIEW, AlegraSyncBatch.STATUS_PROCESSING),
+            'enviados': b.success_count or 0,
+            'con_error': b.error_count or 0,
+        })
+
+    filtros = request.GET.copy()
+    filtros.pop('page', None)
+    return render(request, 'alegra_integration/lotes.html', {
+        'rows': rows,
+        'page': page,
+        'filtros_qs': filtros.urlencode(),
+        'empresas': empresas.objects.filter(alegra_enabled=True).order_by('nombre'),
+        'tipos': AlegraSyncBatch.DOCUMENT_TYPES,
+        'sel_empresa': empresa_id,
+        'sel_tipo': tipo,
+        'sel_estado': estado,
+        'estados': [
+            ('borrador', 'Borrador'),
+            (AlegraSyncBatch.STATUS_PROCESSING, 'Sin terminar'),
+            (AlegraSyncBatch.STATUS_PARTIAL, 'Con errores'),
+            (AlegraSyncBatch.STATUS_FAILED, 'Falló'),
+            (AlegraSyncBatch.STATUS_DONE, 'Completo'),
+        ],
     })
 
 
@@ -1477,6 +1553,8 @@ def batch_send_one(request, batch_id):
     """
     try:
         payload = _payload(request)
+        if payload.get('finalize'):
+            return JsonResponse(AlegraIntegrationService(user=request.user).finalize_batch(batch_id))
         data = AlegraIntegrationService(user=request.user).send_one_batch_document(
             batch_id=batch_id,
             document_id=payload.get('document_id'),

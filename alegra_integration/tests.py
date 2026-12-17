@@ -1435,7 +1435,7 @@ class BatchSendStopOnErrorTests(TestCase):
         )
 
     @patch('alegra_integration.services.AlegraIntegrationService._try_send_batch_document')
-    def test_send_batch_stops_on_first_failure(self, mock_try):
+    def test_send_batch_continues_after_failure(self, mock_try):
         from alegra_integration.services import AlegraIntegrationService
 
         def _side_effect(batch, doc, client_by_empresa, *, retry_failed=True):
@@ -1452,10 +1452,12 @@ class BatchSendStopOnErrorTests(TestCase):
 
         result = AlegraIntegrationService()._send_batch_documents(self.batch)
 
-        self.assertTrue(result.get('stopped_on_error'))
-        self.assertEqual(mock_try.call_count, 2)
+        self.assertFalse(result.get('stopped_on_error'))
+        self.assertEqual(mock_try.call_count, 3)
         self.doc_pending.refresh_from_db()
-        self.assertEqual(self.doc_pending.status, AlegraDocument.STATUS_VALID)
+        self.assertEqual(self.doc_pending.status, AlegraDocument.STATUS_SENT)
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.status, self.AlegraSyncBatch.STATUS_PARTIAL)
 
     @patch('alegra_integration.services.AlegraIntegrationService._try_send_batch_document')
     def test_send_one_stops_on_failure(self, mock_try):

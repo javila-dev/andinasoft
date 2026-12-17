@@ -484,7 +484,9 @@ class AlegraIntegrationService:
         Repetir hasta complete=True en la respuesta.
         """
         batch = AlegraSyncBatch.objects.get(pk=int(batch_id))
-        if batch.status in (AlegraSyncBatch.STATUS_DONE,):
+        # Con un documento explícito se envía aunque el lote esté completo
+        # (p. ej. el asiento de cierre de caja que se arma después de enviar los gastos).
+        if batch.status == AlegraSyncBatch.STATUS_DONE and not document_id:
             totals = self._batch_send_totals(batch)
             documents = [self._document_summary(d) for d in batch.documents.order_by('id')]
             return {
@@ -603,7 +605,10 @@ class AlegraIntegrationService:
         sent = totals['sent']
         failed = totals['failed'] + totals['invalid']
         skipped = totals['skipped']
-        if failed == 0:
+        if totals['pending'] and failed == 0:
+            # Quedan documentos listos sin enviar (envío detenido a mitad): el lote no está completo.
+            final_status = AlegraSyncBatch.STATUS_PROCESSING
+        elif failed == 0:
             final_status = AlegraSyncBatch.STATUS_DONE
         elif sent > 0:
             final_status = AlegraSyncBatch.STATUS_PARTIAL
@@ -612,9 +617,21 @@ class AlegraIntegrationService:
         batch.status = final_status
         batch.success_count = sent
         batch.error_count = failed
-        batch.summary = {'sent': sent, 'failed': failed, 'skipped': skipped}
-        batch.completed_at = timezone.now()
+        # Se conservan los datos del lote (p. ej. caja_id) para poder reabrirlo después.
+        summary = dict(batch.summary or {}) if isinstance(batch.summary, dict) else {}
+        summary.update({'sent': sent, 'failed': failed, 'skipped': skipped})
+        batch.summary = summary
+        batch.completed_at = None if final_status == AlegraSyncBatch.STATUS_PROCESSING else timezone.now()
         batch.save(update_fields=['status', 'success_count', 'error_count', 'summary', 'completed_at', 'updated_at'])
+
+    def finalize_batch(self, batch_id):
+        """Cierra un envío hecho documento a documento: recalcula totales y estado del lote."""
+        batch = AlegraSyncBatch.objects.get(pk=int(batch_id))
+        if batch.status != AlegraSyncBatch.STATUS_PREVIEW:
+            self._finalize_batch_send(batch)
+            batch.refresh_from_db()
+        documents = [self._document_summary(d) for d in batch.documents.order_by('id')]
+        return self._batch_response(batch, documents)
 
     def _caja_document_sort_key(self, doc):
         type_order = {'caja_bill': 0, 'caja_journal': 1}
@@ -860,19 +877,17 @@ class AlegraIntegrationService:
             return 'failed'
 
     def _send_batch_documents(self, batch, *, retry_failed=True):
+        """Envía todo lo enviable del lote. Un documento que falla no detiene a los demás."""
         batch.status = AlegraSyncBatch.STATUS_PROCESSING
         batch.save(update_fields=['status', 'updated_at'])
 
         client_by_empresa = {}
-        stopped_on_error = False
 
         doc_list = list(batch.documents.order_by('id'))
         if batch.document_type == AlegraSyncBatch.DOC_CAJA:
             doc_list.sort(key=self._caja_document_sort_key)
 
         for doc in doc_list:
-            if stopped_on_error:
-                break
             if doc.status == AlegraDocument.STATUS_SENT:
                 continue
             if doc.status == AlegraDocument.STATUS_INVALID:
@@ -884,23 +899,16 @@ class AlegraIntegrationService:
                 doc.status = AlegraDocument.STATUS_FAILED
                 doc.error = str(exc)
                 doc.save(update_fields=['status', 'error', 'updated_at'])
-                stopped_on_error = True
-                break
+                continue
 
-            outcome = self._try_send_batch_document(
+            self._try_send_batch_document(
                 batch, doc, client_by_empresa, retry_failed=retry_failed,
             )
-            if outcome == 'failed':
-                stopped_on_error = True
-                break
 
         self._finalize_batch_send(batch)
         batch.refresh_from_db()
         documents = [self._document_summary(d) for d in batch.documents.order_by('id')]
-        response = self._batch_response(batch, documents)
-        if stopped_on_error:
-            response['stopped_on_error'] = True
-        return response
+        return self._batch_response(batch, documents)
 
     @staticmethod
     def _reference_sections_for_type(ref_type):
