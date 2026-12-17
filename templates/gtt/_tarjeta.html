@@ -2,6 +2,7 @@
 <div class="gtt-card" id="gtt-{{ g.pk }}">
   <div class="gtt-head">
     <div>
+      {% if not proyecto %}<div class="gtt-proyecto">{{ g.proyecto }}</div>{% endif %}
       <div class="gtt-titulo">
         <span class="gtt-num">#{{ g.pk }}</span>
         Semana del {{ g.fecha_desde|date:"j M" }} al {{ g.fecha_hasta|date:"j M Y" }}
@@ -63,16 +64,16 @@
     </a>
 
     {% if 'pdf' in g.acciones %}
-    <a href="/downloads/gtt/{{ proyecto }}/{{ g.pk }}" class="btn btn-sm btn-outline-secondary" target="_blank"><i class="far fa-file-pdf mr-1"></i>PDF</a>
+    <a href="/downloads/gtt/{{ g.proyecto|urlencode }}/{{ g.pk }}" class="btn btn-sm btn-outline-secondary" target="_blank"><i class="far fa-file-pdf mr-1"></i>PDF</a>
     {% endif %}
 
     {% if 'editar' in g.acciones %}
-    <a href="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/editar" class="btn btn-sm btn-outline-primary"><i class="fas fa-pen mr-1"></i>{% if g.estado == 'Devuelto' %}Corregir{% else %}Editar{% endif %}</a>
+    <a href="/comercial/gtt/{{ g.proyecto|urlencode }}/{{ g.pk }}/editar" class="btn btn-sm btn-outline-primary"><i class="fas fa-pen mr-1"></i>{% if g.estado == 'Devuelto' %}Corregir{% else %}Editar{% endif %}</a>
     {% endif %}
     {% if 'eliminar' in g.acciones %}
-    <form method="post" action="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/accion"
+    <form method="post" action="/comercial/gtt/{{ g.proyecto|urlencode }}/{{ g.pk }}/accion"
           onsubmit="return confirm('¿Eliminar el GTT #{{ g.pk }}? No se puede deshacer.')">{% csrf_token %}
-      <input type="hidden" name="tab" value="{{ tab_actual }}">
+      <input type="hidden" name="tab" value="{{ tab_actual }}"><input type="hidden" name="filtro" value="{{ proyecto|default:'' }}">
       <button name="accion" value="eliminar" class="btn btn-sm btn-link text-danger">Eliminar</button>
     </form>
     {% endif %}
@@ -81,14 +82,14 @@
     <button type="button" class="btn btn-sm btn-outline-danger" data-toggle="collapse" data-target="#devolver-{{ g.pk }}">Devolver</button>
     {% endif %}
     {% if 'verificar' in g.acciones %}
-    <form method="post" action="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/accion" class="gtt-una-vez">{% csrf_token %}
-      <input type="hidden" name="tab" value="{{ tab_actual }}">
+    <form method="post" action="/comercial/gtt/{{ g.proyecto|urlencode }}/{{ g.pk }}/accion" class="gtt-una-vez">{% csrf_token %}
+      <input type="hidden" name="tab" value="{{ tab_actual }}"><input type="hidden" name="filtro" value="{{ proyecto|default:'' }}">
       <button name="accion" value="verificar" class="btn btn-sm btn-info"><i class="fas fa-check mr-1"></i>Verificar</button>
     </form>
     {% endif %}
     {% if 'aprobar' in g.acciones %}
-    <form method="post" action="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/accion" class="gtt-una-vez">{% csrf_token %}
-      <input type="hidden" name="tab" value="{{ tab_actual }}">
+    <form method="post" action="/comercial/gtt/{{ g.proyecto|urlencode }}/{{ g.pk }}/accion" class="gtt-una-vez">{% csrf_token %}
+      <input type="hidden" name="tab" value="{{ tab_actual }}"><input type="hidden" name="filtro" value="{{ proyecto|default:'' }}">
       <button name="accion" value="aprobar" class="btn btn-sm btn-success"><i class="fas fa-check-double mr-1"></i>Aprobar</button>
     </form>
     {% elif g.estado == 'Verificado' and puede_aprobar and g.verificado_por_id == request.user.pk %}
@@ -97,8 +98,8 @@
 
     {% if 'devolver' in g.acciones %}
     <div class="collapse w-100" id="devolver-{{ g.pk }}">
-      <form method="post" action="/comercial/gtt/{{ proyecto }}/{{ g.pk }}/accion" class="d-flex mt-2 gtt-una-vez">{% csrf_token %}
-        <input type="hidden" name="tab" value="{{ tab_actual }}">
+      <form method="post" action="/comercial/gtt/{{ g.proyecto|urlencode }}/{{ g.pk }}/accion" class="d-flex mt-2 gtt-una-vez">{% csrf_token %}
+        <input type="hidden" name="tab" value="{{ tab_actual }}"><input type="hidden" name="filtro" value="{{ proyecto|default:'' }}">
         <input type="text" name="motivo" class="form-control form-control-sm mr-2" maxlength="500" required
                placeholder="¿Qué hay que corregir? Quien lo registró verá este mensaje">
         <button name="accion" value="devolver" class="btn btn-sm btn-danger text-nowrap">Devolver</button>

@@ -1,18 +1,37 @@
 {% extends 'base.html' %}
-{% block title %}GTT {{ proyecto }}{% endblock %}
+{% block title %}GTT{% if proyecto %} · {{ proyecto }}{% endif %}{% endblock %}
 {% block style %}{% include 'gtt/_estilos.html' %}{% endblock %}
 
 {% block content %}
 <div class="container-fluid py-3 gtt-wrap">
   <div class="d-flex justify-content-between align-items-start flex-wrap">
     <div>
-      <h4 class="mb-0">GTT · {{ proyecto }}</h4>
+      <h4 class="mb-0">GTT</h4>
       <div class="gtt-sub">Se registra, lo verifica una persona y lo aprueba otra. Tesorería solo ve los aprobados.</div>
     </div>
-    {% if puede_crear %}
-    <a href="/comercial/gtt/nuevo/{{ proyecto }}" class="btn btn-primary mt-2"><i class="fas fa-plus mr-1"></i>Nuevo GTT</a>
+    {% if puede_crear and proyectos_nuevo %}
+    <div class="dropdown mt-2">
+      <button class="btn btn-primary dropdown-toggle" type="button" id="nuevo-gtt" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+        <i class="fas fa-plus mr-1"></i>Nuevo GTT
+      </button>
+      <div class="dropdown-menu dropdown-menu-right" aria-labelledby="nuevo-gtt">
+        <h6 class="dropdown-header">¿De qué proyecto?</h6>
+        {% for p in proyectos_nuevo %}
+        <a class="dropdown-item{% if p == proyecto %} font-weight-bold{% endif %}" href="/comercial/gtt/nuevo/{{ p|urlencode }}">{{ p }}</a>
+        {% endfor %}
+      </div>
+    </div>
     {% endif %}
   </div>
+
+  {% if proyectos_filtro|length > 1 %}
+  <div class="gtt-filtro mt-3" aria-label="Filtrar por proyecto">
+    <a href="?{% if tab %}tab={{ tab }}{% endif %}" class="gtt-filtro-item{% if not proyecto %} activo{% endif %}">Todos los proyectos</a>
+    {% for p in proyectos_filtro %}
+    <a href="?proyecto={{ p|urlencode }}{% if tab %}&tab={{ tab }}{% endif %}" class="gtt-filtro-item{% if p == proyecto %} activo{% endif %}">{{ p }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {% for m in messages %}
   <div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %} mt-3 mb-0" role="alert">{{ m }}</div>
@@ -57,11 +76,11 @@
       {% for g in aprobados %}
         {% include 'gtt/_tarjeta.html' with tab_actual='aprobados' abierto=False %}
       {% empty %}
-        <div class="gtt-card gtt-vacio"><i class="far fa-folder-open"></i>Este proyecto aún no tiene GTT aprobados ni cerrados.</div>
+        <div class="gtt-card gtt-vacio"><i class="far fa-folder-open"></i>{% if proyecto %}{{ proyecto }} aún no tiene{% else %}Aún no hay{% endif %} GTT aprobados ni cerrados.</div>
       {% endfor %}
       {% if hay_mas_aprobados %}
       <div class="text-center mt-3">
-        <a href="?tab=aprobados&aprobados=todos" class="btn btn-sm btn-outline-secondary">Ver los {{ total_aprobados }}</a>
+        <a href="?{% if proyecto %}proyecto={{ proyecto|urlencode }}&{% endif %}tab=aprobados&aprobados=todos" class="btn btn-sm btn-outline-secondary">Ver los {{ total_aprobados }}</a>
       </div>
       {% endif %}
     </div>
@@ -77,6 +96,12 @@
     var params = new URLSearchParams(window.location.search);
     params.set('tab', $(e.target).data('tab'));
     history.replaceState(null, '', window.location.pathname + '?' + params.toString());
+    // El filtro de proyecto conserva la pestaña abierta.
+    $('.gtt-filtro-item').each(function () {
+      var p = new URLSearchParams(this.search);
+      p.set('tab', $(e.target).data('tab'));
+      this.search = p.toString();
+    });
   });
   // Evitar doble envío de verificar/aprobar/devolver.
   $('form.gtt-una-vez').on('submit', function () {

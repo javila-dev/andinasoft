@@ -546,6 +546,9 @@ def proyecto_popup(request,redireccion):
     # Compat: dashboard_cobro ya no usa popup; redirige directo
     if redireccion == 'dashboard_cobro':
         return HttpResponseRedirect('/cartera/dashboard')
+    # GTT: el proyecto se elige al crear, no al entrar.
+    if redireccion == 'gtt':
+        return HttpResponseRedirect('/comercial/gtt')
     logos_proyecto = {
         'Tesoro Escondido': 'img/logo-Tesoro-Escondido.png',
         'Vegas de Venecia': 'img/logo-camisas-vegas-de-venecia.png',

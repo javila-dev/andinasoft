@@ -28,7 +28,7 @@
 
 {% block content %}
 <div class="container-fluid py-3 gtt-wrap">
-  <a href="/comercial/gtt/{{ proyecto }}" class="small text-muted"><i class="fas fa-arrow-left mr-1"></i>GTT · {{ proyecto }}</a>
+  <a href="/comercial/gtt" class="small text-muted"><i class="fas fa-arrow-left mr-1"></i>GTT</a>
   <h4 class="mt-1 mb-0">{% if gtt %}Editar GTT #{{ gtt.pk }}{% else %}Nuevo GTT{% endif %}</h4>
   <div class="gtt-sub">Al guardar queda pendiente de verificación.</div>
 
@@ -46,8 +46,20 @@
 
   <form method="post" id="form-gtt" autocomplete="off">{% csrf_token %}
     <div class="gtt-card mt-3 p-3">
-      <div class="gtt-paso mb-2">1 · Semana</div>
+      <div class="gtt-paso mb-2">1 · Proyecto y semana</div>
       <div class="form-row">
+        <div class="col-sm-4 col-md-4">
+          <label for="proyecto" class="small mb-1">Proyecto</label>
+          {% if gtt %}
+          <input type="text" class="form-control" id="proyecto" value="{{ proyecto }}" readonly>
+          {% else %}
+          <select class="form-control" id="proyecto" data-actual="{{ proyecto }}">
+            {% for p in proyectos_nuevo %}
+            <option value="{{ p }}"{% if p == proyecto %} selected{% endif %}>{{ p }}</option>
+            {% endfor %}
+          </select>
+          {% endif %}
+        </div>
         <div class="col-sm-4 col-md-3">
           <label for="desde" class="small mb-1">Desde</label>
           <input type="date" class="form-control" name="desde" id="desde" value="{{ desde }}" required>
@@ -110,7 +122,7 @@
         <small class="text-muted" id="resumen"></small>
       </div>
       <div class="ml-auto">
-        <a href="/comercial/gtt/{{ proyecto }}" class="btn btn-link text-muted">Cancelar</a>
+        <a href="/comercial/gtt" class="btn btn-link text-muted">Cancelar</a>
         <button type="submit" class="btn btn-primary" id="guardar"><i class="fas fa-save mr-1"></i>{% if gtt %}Guardar cambios{% else %}Registrar GTT{% endif %}</button>
       </div>
     </div>
@@ -284,6 +296,23 @@
   }
   desde.addEventListener('change', revisarFechas);
   hasta.addEventListener('change', revisarFechas);
+
+  // ---- cambiar de proyecto (solo al crear): recarga con la planilla de ese proyecto
+  var tocado = false;
+  document.getElementById('form-gtt').addEventListener('input', function (e) {
+    if (e.target.id !== 'proyecto') tocado = true;
+  });
+  filas.addEventListener('click', function (e) { if (e.target.closest('.gtt-quitar')) tocado = true; });
+  var selProyecto = document.querySelector('select#proyecto');
+  if (selProyecto) {
+    selProyecto.addEventListener('change', function () {
+      if (tocado && !confirm('Al cambiar de proyecto se carga la planilla de ' + selProyecto.value + ' y se pierden los cambios. ¿Seguir?')) {
+        selProyecto.value = selProyecto.dataset.actual;
+        return;
+      }
+      window.location.href = '/comercial/gtt/nuevo/' + encodeURIComponent(selProyecto.value);
+    });
+  }
 
   // ---- enviar
   var enviando = false;

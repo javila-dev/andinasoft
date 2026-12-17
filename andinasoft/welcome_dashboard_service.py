@@ -123,7 +123,7 @@ SECTIONS = (
         'charts': ('inventario',),
         'shortcuts': (
             {'label': 'Ventas sin aprobar', 'icon': 'fa-file-contract', 'href': '/projectselector/ventas_sin_aprobar'},
-            {'label': 'GTT', 'icon': 'fa-money-check-alt', 'href': '/projectselector/gtt'},
+            {'label': 'GTT', 'icon': 'fa-money-check-alt', 'href': '/comercial/gtt'},
             {'label': 'Simulador', 'icon': 'fa-calculator', 'href': '/simulador'},
             {'label': 'CRM', 'icon': 'fa-address-book', 'href': '/crm/principal'},
         ),

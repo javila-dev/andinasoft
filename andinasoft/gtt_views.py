@@ -1,10 +1,13 @@
-"""Pantallas de GTT por proyecto: lista por estado, formulario (nuevo/editar),
-acciones del flujo y PDF. Las reglas viven en andinasoft/gtt_service.py."""
+"""Pantallas de GTT: lista por estado de todos los proyectos (con filtro opcional),
+formulario (nuevo/editar), acciones del flujo y PDF. El proyecto se elige al crear
+el GTT, no al entrar. Las reglas viven en andinasoft/gtt_service.py."""
 from datetime import date
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import connections
 from django.db.models import Count, Q, Sum
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -13,14 +16,27 @@ from django.views.decorators.http import require_POST
 from andina.decorators import group_perm_required
 from andinasoft import gtt_service as svc
 from andinasoft.create_pdf import GenerarPDF
-from andinasoft.models import Gtt
+from andinasoft.models import Gtt, proyectos
 
 APROBADOS_VISIBLES = 20
 
 
-def _url_lista(proyecto, tab=None):
-    url = f'/comercial/gtt/{proyecto}'
-    return f'{url}?tab={tab}' if tab else url
+def _url_lista(tab=None, proyecto=None):
+    params = {k: v for k, v in (('proyecto', proyecto), ('tab', tab)) if v}
+    return '/comercial/gtt' + (f'?{urlencode(params)}' if params else '')
+
+
+def _proyectos_activos():
+    """Proyectos en los que se puede registrar un GTT nuevo."""
+    nombres = (proyectos.objects.filter(activo=True).exclude(proyecto='default')
+               .order_by('proyecto').values_list('proyecto', flat=True))
+    return [p for p in nombres if p in connections.databases]
+
+
+def _proyectos_filtro():
+    """Proyectos por los que tiene sentido filtrar: los activos y los que ya tienen GTT."""
+    con_gtt = set(Gtt.objects.values_list('proyecto', flat=True).distinct())
+    return sorted(con_gtt.union(_proyectos_activos()) - {None, ''})
 
 
 def _con_totales(qs):
@@ -40,9 +56,18 @@ def _preparar(gtts, user):
 
 
 @group_perm_required(('andinasoft.view_gtt',), raise_exception=True)
-def lista_gtt(request, proyecto):
-    base = (Gtt.objects.filter(proyecto=proyecto)
-            .select_related('creado_por', 'verificado_por', 'aprobado_por', 'devuelto_por')
+def lista_gtt_proyecto(request, proyecto):
+    """Compatibilidad con los enlaces viejos por proyecto: ahora es un filtro."""
+    return redirect(_url_lista(request.GET.get('tab'), proyecto))
+
+
+@group_perm_required(('andinasoft.view_gtt',), raise_exception=True)
+def lista_gtt(request):
+    proyecto = (request.GET.get('proyecto') or '').strip() or None
+    base = Gtt.objects.all()
+    if proyecto:
+        base = base.filter(proyecto=proyecto)
+    base = (base.select_related('creado_por', 'verificado_por', 'aprobado_por', 'devuelto_por')
             .prefetch_related('detalle_gtt_set__asesor'))
     pendientes = _preparar(list(_con_totales(base.filter(estado__in=Gtt.EDITABLES))
                                 .order_by('-fecha_hasta', '-pk')), request.user)
@@ -52,7 +77,7 @@ def lista_gtt(request, proyecto):
     # La pestana de aprobados tambien guarda los cerrados (pendientes viejos).
     terminados = (Gtt.APROBADO, Gtt.CERRADO)
     aprobados_qs = _con_totales(base.filter(estado__in=terminados)).order_by('-fecha_hasta', '-pk')
-    total_aprobados = Gtt.objects.filter(proyecto=proyecto, estado__in=terminados).count()
+    total_aprobados = base.filter(estado__in=terminados).count()
     aprobados = _preparar(list(aprobados_qs if ver_todos else aprobados_qs[:APROBADOS_VISIBLES]), request.user)
 
     tab = request.GET.get('tab')
@@ -68,6 +93,8 @@ def lista_gtt(request, proyecto):
 
     return render(request, 'gtt/lista.html', {
         'proyecto': proyecto,
+        'proyectos_filtro': _proyectos_filtro(),
+        'proyectos_nuevo': _proyectos_activos(),
         'pendientes': pendientes,
         'por_aprobar': por_aprobar,
         'aprobados': aprobados,
@@ -122,7 +149,11 @@ def formulario_gtt(request, proyecto, pk=None):
         if 'editar' not in svc.acciones_permitidas(request.user, gtt):
             messages.error(request, 'Este GTT ya no se puede editar: solo lo edita quien lo creó, '
                                     'mientras esté pendiente o devuelto.')
-            return redirect(_url_lista(proyecto))
+            return redirect(_url_lista())
+    activos = _proyectos_activos()
+    if gtt is None and proyecto not in activos:
+        messages.error(request, f'No se puede registrar un GTT en «{proyecto}»: elige un proyecto activo.')
+        return redirect(_url_lista())
 
     if request.method == 'POST':
         desde = _fecha(request.POST.get('desde'))
@@ -138,7 +169,7 @@ def formulario_gtt(request, proyecto, pk=None):
                 messages.success(request, f'GTT #{guardado.pk} registrado. Queda pendiente de verificación.')
             else:
                 messages.success(request, f'GTT #{guardado.pk} actualizado. Queda pendiente de verificación.')
-            return redirect(_url_lista(proyecto, 'pendientes'))
+            return redirect(_url_lista('pendientes') + f'#gtt-{guardado.pk}')
     elif gtt is not None:
         desde, hasta = gtt.fecha_desde, gtt.fecha_hasta
         filas = svc.planilla_de(gtt)
@@ -148,6 +179,7 @@ def formulario_gtt(request, proyecto, pk=None):
 
     return render(request, 'gtt/formulario.html', {
         'proyecto': proyecto,
+        'proyectos_nuevo': activos,
         'gtt': gtt,
         'desde': desde.isoformat() if desde else '',
         'hasta': hasta.isoformat() if hasta else '',
@@ -183,6 +215,7 @@ def accion_gtt(request, proyecto, pk):
     gtt = get_object_or_404(Gtt, pk=pk, proyecto=proyecto)
     accion = request.POST.get('accion')
     tab = request.POST.get('tab')
+    filtro = request.POST.get('filtro') or None
     try:
         if accion == 'verificar':
             svc.verificar(request.user, gtt)
@@ -200,7 +233,7 @@ def accion_gtt(request, proyecto, pk):
             raise Http404
     except svc.GttError as e:
         messages.error(request, str(e))
-    return redirect(_url_lista(proyecto, tab))
+    return redirect(_url_lista(tab, filtro))
 
 
 @login_required
