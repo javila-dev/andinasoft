@@ -17,6 +17,8 @@ Reglas que mantiene:
   el usuario lo pide; si no, entra al recálculo como cualquier cuota futura.
 - Lo ya pagado en una cuota futura (anticipos) se respeta: esa cuota nunca queda con
   capital o interés por debajo de lo recaudado.
+- Al desvincular el recibo de un abono, el plan vuelve a como estaba antes (desde el
+  respaldo que se tomó al aplicarlo). Si no volviera, reaplicarlo lo descontaría dos veces.
 - El abono nunca supera el capital pendiente; el excedente se devuelve para que el
   llamador lo registre como saldo a favor.
 
@@ -31,6 +33,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import Max, Sum
 
+from andinasoft.models import bk_bfchangeplan, bk_planpagos
 from andinasoft.ajuste_capital_service import backup_plan_y_recaudos
 from andinasoft.shared_models import Adjudicacion, PlanPagos, Recaudos, saldos_adj, usuario_corto
 
@@ -682,3 +685,125 @@ def _aplicar(proyecto, adj, nro_recibo, fecha, fecha_corte, valor, cobro_mora, u
 
     resultado.update({'abono': abono, 'idcta_co': idcta_co})
     return resultado
+
+
+# ---------------------------------------------------------------------------
+# Deshacer un abono
+# ---------------------------------------------------------------------------
+
+def motivo_no_revertir(actual, previo, cuotas_co, recaudado):
+    """Por qué el plan `previo` (del respaldo) no puede reemplazar al `actual`; '' si puede.
+
+    Solo sirve si la diferencia entre los dos es la del abono: un ajuste o una
+    reestructuración posterior se perdería. `actual` y `previo`: dicts por idcta con fecha,
+    capital, intcte y cuota, sin SF. `cuotas_co`: las de los abonos que se deshacen.
+    `recaudado`: {idcta: (capital, interés)} de los recibos que siguen aplicados.
+    """
+    def total(plan):
+        return sum((_d(c['capital']) for c in plan.values()), CERO)
+
+    if abs(total(actual) - total(previo)) > TOLERANCIA:
+        return 'el capital del plan cambió después del abono'
+    for idcta, cuota in actual.items():
+        if idcta in cuotas_co:
+            continue
+        antes = previo.get(idcta)
+        # El abono quita cuotas o baja su valor (más unos pesos de redondeo): nunca agrega,
+        # mueve ni sube.
+        if (antes is None or antes['fecha'] != cuota['fecha']
+                or _d(cuota['cuota']) > _d(antes['cuota']) + 100):
+            return f'la cuota {idcta} cambió después del abono'
+    for idcta, pagado in recaudado.items():
+        if idcta not in actual:
+            continue
+        if idcta not in previo:
+            return f'la cuota {idcta} tiene pagos de otro recibo'
+        for campo, valor in zip(('capital', 'intcte'), pagado):
+            sobra = _d(valor) - _d(previo[idcta][campo])
+            if sobra > TOLERANCIA and sobra > _d(valor) - _d(actual[idcta][campo]) + TOLERANCIA:
+                return f'la cuota {idcta} tiene pagos hechos después del abono'
+    return ''
+
+
+def _plan_antes_del_abono(proyecto, adj, cuotas_co):
+    """El plan del último respaldo que todavía no tenía esas cuotas CO, o None."""
+    respaldos = bk_bfchangeplan.objects.filter(proyecto=proyecto, adj=adj).order_by('-pk')
+    for pk in respaldos.values_list('pk', flat=True):
+        plan = list(bk_planpagos.objects.filter(id_bk=pk).values(
+            'idcta', 'tipocta', 'nrocta', 'adj', 'capital', 'intcte', 'cuota', 'fecha'))
+        if plan and not any(c['idcta'] in cuotas_co for c in plan):
+            return plan
+    return None
+
+
+def _revertir_plan(proyecto, adj, cuotas_co):
+    """Devuelve el plan a como estaba antes de esos abonos. Sus recaudos ya no deben existir."""
+    previo = _plan_antes_del_abono(proyecto, adj, cuotas_co)
+    if previo is None:
+        raise AbonoCapitalError('no hay un respaldo del plan anterior al abono')
+    foto = list(PlanPagos.objects.using(proyecto).filter(adj=adj).values())
+
+    def sin_sf(filas):
+        return {f['idcta']: f for f in filas
+                if f['tipocta'] != 'SF' and not str(f['idcta']).startswith('SF')}
+
+    recaudado = {r['idcta']: (r['c'], r['i']) for r in Recaudos.objects.using(proyecto).filter(
+        idadjudicacion=adj, estado='Aprobado'
+    ).values('idcta').annotate(c=Sum('capital'), i=Sum('interescte'))}
+    previo = sin_sf(previo)
+    motivo = motivo_no_revertir(sin_sf(foto), previo, cuotas_co, recaudado)
+    if motivo:
+        raise AbonoCapitalError(motivo)
+    saldos_a_favor = [f for f in foto if f['idcta'] not in sin_sf(foto)]
+    try:
+        _restaurar_plan(proyecto, adj, list(previo.values()) + saldos_a_favor)
+    except Exception:
+        _restaurar_plan(proyecto, adj, foto)
+        raise
+
+
+def desvincular_recaudos(proyecto, adj, recibos, user):
+    """Borra el detalle de `recibos` y, si alguno fue abono a capital, deshace el abono.
+
+    Retorna (cuotas_revertidas, motivo). Con `motivo`, los recibos quedaron desvinculados
+    pero el plan sigue con el abono descontado.
+    """
+    detalle = Recaudos.objects.using(proyecto).filter(idadjudicacion=adj, recibo__in=recibos)
+    pagos_co = {r.idcta: r for r in detalle.filter(idcta__startswith='CO')}
+    # Hay cuotas CO pactadas en el plan que se pagan como cualquier otra; la que creó el
+    # abono tiene la fecha y el valor de su recibo.
+    cuotas_co = {c.idcta for c in PlanPagos.objects.using(proyecto).filter(
+        adj=adj, idcta__in=list(pagos_co))
+        if c.fecha == _a_fecha(pagos_co[c.idcta].fecha)
+        and abs(_d(c.capital) - _d(pagos_co[c.idcta].capital)) <= TOLERANCIA}
+    if cuotas_co:
+        backup_plan_y_recaudos(proyecto, adj, user)
+    detalle.delete()
+    if not cuotas_co:
+        return set(), ''
+    try:
+        _revertir_plan(proyecto, adj, cuotas_co)
+    except AbonoCapitalError as exc:
+        return set(), str(exc)
+    return cuotas_co, ''
+
+
+def revertir_abonos_sueltos(proyecto, adj, recibos, user):
+    """Antes de reaplicar: deshace los abonos de `recibos` (Recaudos_general sin aplicar)
+    que siguen descontados del plan. Lanza AbonoCapitalError si no se puede."""
+    pagadas = Recaudos.objects.using(proyecto).filter(idadjudicacion=adj).values_list('idcta', flat=True)
+    cuotas_co = {
+        c.idcta for c in PlanPagos.objects.using(proyecto).filter(
+            adj=adj, tipocta='CO', capital__gt=0).exclude(idcta__in=list(pagadas))
+        if any(c.fecha == _a_fecha(r.fecha) and _d(c.capital) <= _d(r.valor) + TOLERANCIA
+               for r in recibos)}
+    if not cuotas_co:
+        return
+    backup_plan_y_recaudos(proyecto, adj, user)
+    try:
+        _revertir_plan(proyecto, adj, cuotas_co)
+    except AbonoCapitalError as exc:
+        raise AbonoCapitalError(
+            f'El plan todavía tiene descontado el abono {", ".join(sorted(cuotas_co))} y no se pudo '
+            f'devolver: {exc}. Restaura el respaldo anterior al abono, o reaplica el recibo sin '
+            'marcar "Abono a capital" para que pague esa misma cuota.') from exc

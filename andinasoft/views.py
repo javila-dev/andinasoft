@@ -60,7 +60,7 @@ from andinasoft.cartera_gestor_service import asignar_gestor, listar_gestores_op
 from andinasoft.estado_cuenta_service import build_estado_cuenta_context
 from andinasoft.abono_capital_service import (
     ALCANCE_MENSUALES, ALCANCE_TODAS, ALCANCES, MODALIDADES, REDUCIR_CUOTA, REDUCIR_TIEMPO,
-    AbonoCapitalError, aplicar_abono_capital,
+    AbonoCapitalError, aplicar_abono_capital, desvincular_recaudos, revertir_abonos_sueltos,
     simular_abono_capital,
 )
 from andinasoft.ajuste_capital_service import (
@@ -2707,10 +2707,14 @@ def detalle_adjudicacion(request,proyecto,adj):
                 if recibos != recibos_desc[:len(recibos)]:
                     return JsonResponse({'status':400,'message':'Solo puedes desvincular los recaudos más recientes en orden descendente.'},status=400)
                 
-                Recaudos.objects.using(proyecto).filter(
-                    idadjudicacion=adj,
-                    recibo__in=recibos
-                ).delete()
+                abonos_revertidos, motivo = desvincular_recaudos(proyecto, adj, recibos, request.user)
+                mensaje = 'Los recaudos seleccionados fueron desvinculados.'
+                if abonos_revertidos:
+                    mensaje += (' El plan de pagos volvió a como estaba antes del abono a capital '
+                                f'({", ".join(sorted(abonos_revertidos))}).')
+                elif motivo:
+                    mensaje += (' OJO: el plan sigue con el abono a capital descontado porque '
+                                f'{motivo}. Restaura el respaldo anterior al abono antes de reaplicarlo.')
                 
                 timeline.objects.using(proyecto).create(
                     adj=adj,
@@ -2725,7 +2729,7 @@ def detalle_adjudicacion(request,proyecto,adj):
                 
                 data = {
                     'status':200,
-                    'message':'Los recaudos seleccionados fueron desvinculados.',
+                    'message':mensaje,
                     'saldo_pendiente':float(saldo_pendiente)
                 }
                 
@@ -2787,6 +2791,12 @@ def detalle_adjudicacion(request,proyecto,adj):
                     if timeline_msgs:
                         mensaje += f' Ya quedaron aplicados: {", ".join(timeline_msgs)}.'
                     return JsonResponse({'status':400,'message':mensaje},status=400)
+
+                if abonos:
+                    try:
+                        revertir_abonos_sueltos(proyecto, adj, pendientes_qs, request.user)
+                    except AbonoCapitalError as e:
+                        return _error(str(e))
 
                 avisos = []
                 for num in recibos:

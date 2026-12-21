@@ -16,6 +16,7 @@ from andinasoft.abono_capital_service import (
     bajar_valor_cuotas,
     comparar_anomalias,
     distribuir_en_vencidas,
+    motivo_no_revertir,
     recalcular_con_extraordinarias,
     recalcular_cuotas,
     resumir_cambios,
@@ -315,6 +316,43 @@ class PlanConExtraordinariasTests(SimpleTestCase):
         r = resumir_cambios(self.cuotas, cambios)
         self.assertEqual((r['cuotas_antes'], r['cuotas_despues'], r['ce_cuotas']), (24, 24, 4))
         self.assertLess(r['ce_despues'], r['ce_antes'])
+
+
+class RevertirAbonoTests(SimpleTestCase):
+    """Al desvincular un abono, el plan solo vuelve atrás si nada más lo cambió."""
+
+    def setUp(self):
+        self.previo = self._plan(FN1=(100, 10, 1), FN2=(100, 10, 2), FN3=(100, 10, 3))
+        self.actual = self._plan(FN1=(105, 5, 1), CO1=(130, 0, 1), FN2=(65, 2, 2))
+
+    def _plan(self, **cuotas):
+        # Miles de pesos, para que las diferencias pasen las tolerancias.
+        return {k: {'capital': D(c * 1000), 'intcte': D(i * 1000), 'cuota': D((c + i) * 1000), 'fecha': f}
+                for k, (c, i, f) in cuotas.items()}
+
+    def _motivo(self, recaudado=None):
+        return motivo_no_revertir(self.actual, self.previo, {'CO1'}, recaudado or {})
+
+    def test_solo_el_abono(self):
+        self.assertEqual(self._motivo(), '')
+        self.assertEqual(self._motivo({'FN1': (D(50_000), D(5_000)), 'ADJ1': (D(1), D(0))}), '')
+
+    def test_cambio_el_capital(self):
+        self.actual['FN2']['capital'] += 5000
+        self.assertIn('capital', self._motivo())
+
+    def test_cuota_nueva_movida_o_mas_alta(self):
+        for cambio in ({'fecha': 9}, {'cuota': D(200_000)}):
+            with self.subTest(cambio=cambio):
+                self.setUp()
+                self.actual['FN2'].update(cambio)
+                self.assertIn('FN2', self._motivo())
+        self.setUp()
+        self.actual['FN9'] = self.actual.pop('FN2')
+        self.assertIn('FN9', self._motivo())
+
+    def test_pago_posterior_que_no_cabe_en_el_plan_anterior(self):
+        self.assertIn('FN1', self._motivo({'FN1': (D(105_000), D(5_000))}))
 
 
 class OpcionesAbonoTests(SimpleTestCase):
