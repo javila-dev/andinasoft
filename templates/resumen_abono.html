@@ -1,0 +1,11 @@
+{% load humanize %}{% if opcion.error %}
+<span class="d-block small text-danger">{{opcion.error}}</span>
+{% elif opcion %}
+<span class="d-block small">Cuota{% if opcion.ce_cuotas %} mensual{% endif %}: ${{opcion.valor_antes|floatformat:0|intcomma}} → <strong>{% if opcion.cuotas_despues %}${{opcion.valor_despues|floatformat:0|intcomma}}{% else %}pagada{% endif %}</strong></span>
+<span class="d-block small">{% if opcion.ce_cuotas %}Mensuales{% else %}Cuotas{% endif %} pendientes: {{opcion.cuotas_antes}} → <strong>{{opcion.cuotas_despues}}</strong></span>
+{% if opcion.fin_despues %}<span class="d-block small">{% if opcion.ce_cuotas %}Última mensual{% else %}Termina{% endif %}: {{opcion.fin_antes|date:'m/Y'}} → <strong>{{opcion.fin_despues|date:'m/Y'}}</strong></span>{% endif %}
+{% if opcion.ce_cuotas %}<span class="d-block small">Extraordinarias ({{opcion.ce_cuotas}}): ${{opcion.ce_antes|floatformat:0|intcomma}} → <strong>${{opcion.ce_despues|floatformat:0|intcomma}}</strong></span>{% endif %}
+<span class="d-block small text-muted">Intereses por pagar: ${{opcion.interes_despues|floatformat:0|intcomma}}</span>
+{% else %}
+<span class="d-block small text-muted">{{ayuda}}</span>
+{% endif %}

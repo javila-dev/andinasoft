@@ -7,7 +7,14 @@ Reglas que mantiene:
   futuras. El plan conserva su propio total aunque no coincida con
   `adjudicacion.valor` (hay contratos con diferencias de redondeo o de negociación);
   en ese caso se avisa pero no se toca la diferencia.
-- La cuota fija se mantiene y el plazo se acorta; las cuotas que sobran se eliminan.
+- El usuario elige qué baja: el tiempo (misma cuota; las cuotas que sobran se eliminan)
+  o el valor de la cuota (mismas fechas). Al bajar el valor solo cambian las cuotas de
+  financiación (FN), salvo que el abono cubra todo lo que ellas deben.
+- Si el plan tiene mensuales (FN) y extraordinarias (CE), cada grupo liquida su interés
+  sobre su propio saldo y se recalcula por separado. El usuario elige el alcance: el
+  abono baja todo en proporción, o solo las mensuales.
+- Lo vencido siempre se paga primero. La cuota del mes que aún no vence solo se paga si
+  el usuario lo pide; si no, entra al recálculo como cualquier cuota futura.
 - Lo ya pagado en una cuota futura (anticipos) se respeta: esa cuota nunca queda con
   capital o interés por debajo de lo recaudado.
 - El abono nunca supera el capital pendiente; el excedente se devuelve para que el
@@ -31,6 +38,14 @@ logger = logging.getLogger(__name__)
 
 TOLERANCIA = Decimal('1')  # pesos, por redondeos
 CERO = Decimal('0')
+
+REDUCIR_TIEMPO = 'tiempo'
+REDUCIR_CUOTA = 'cuota'
+MODALIDADES = (REDUCIR_TIEMPO, REDUCIR_CUOTA)
+
+ALCANCE_TODAS = 'todas'
+ALCANCE_MENSUALES = 'mensuales'
+ALCANCES = (ALCANCE_TODAS, ALCANCE_MENSUALES)
 
 
 class AbonoCapitalError(Exception):
@@ -131,6 +146,151 @@ def recalcular_cuotas(cuotas, pendiente, tasa):
             cambios.append(('update', cta['idcta'], capital, interes, _d(cta['cuota'])))
             restante -= capital_nuevo
     return cambios, restante
+
+
+def _es(cta, tipo):
+    return str(cta['idcta']).startswith(tipo)
+
+
+def _falta_capital(cuotas):
+    return sum((max(_d(c['capital']) - _d(c['rcdocapital']), CERO) for c in cuotas), CERO)
+
+
+def _bajar_en_proporcion(cuotas, objetivo):
+    """Baja lo que falta de cada cuota (capital e interés) en la misma proporción, hasta
+    que el capital pendiente sume `objetivo`."""
+    debe = _falta_capital(cuotas)
+    factor = objetivo / debe if debe > 0 else CERO
+    aportes, intereses = {}, {}
+    for cta in cuotas:
+        falta_int = max(_d(cta['intcte']) - _d(cta['rcdointcte']), CERO)
+        intereses[cta['idcta']] = Decimal(round(falta_int * factor))
+        valor = Decimal(round((_falta_capital([cta]) + falta_int) * factor))
+        aportes[cta['idcta']] = max(valor - intereses[cta['idcta']], CERO)
+    # Los pesos del redondeo quedan en la última cuota (o en las anteriores si no caben).
+    diferencia = objetivo - sum(aportes.values(), CERO)
+    for cta in reversed(cuotas):
+        ajuste = max(diferencia, -aportes[cta['idcta']])
+        aportes[cta['idcta']] += ajuste
+        diferencia -= ajuste
+
+    cambios = []
+    for cta in cuotas:
+        capital = _d(cta['rcdocapital']) + aportes[cta['idcta']]
+        interes = _d(cta['rcdointcte']) + intereses[cta['idcta']]
+        if capital + interes > 0:
+            cambios.append(('update', cta['idcta'], capital, interes, capital + interes))
+        else:
+            cambios.append(('delete', cta['idcta']))
+    return cambios
+
+
+def bajar_valor_cuotas(cuotas, pendiente):
+    """Redistribuye `pendiente` conservando las fechas y bajando el valor de la cuota.
+
+    En un plan de cuota fija, bajar en proporción da la cuota fija del nuevo saldo. Solo
+    bajan las FN; si el abono cubre todo lo que ellas deben, bajan todas por igual.
+    `cuotas`: como en `recalcular_cuotas`, más `capital`. Retorna los cambios.
+    """
+    abono = _falta_capital(cuotas) - _d(pendiente)
+    ajustar = [c for c in cuotas if _es(c, 'FN')]
+    if _falta_capital(ajustar) <= abono:
+        ajustar = cuotas
+    return _bajar_en_proporcion(ajustar, _falta_capital(ajustar) - abono)
+
+
+def tiene_extraordinarias(cuotas):
+    """True si hay mensuales y extraordinarias: toca escoger a cuáles va el abono."""
+    return any(_es(c, 'CE') for c in cuotas) and any(_es(c, 'FN') for c in cuotas)
+
+
+def tasa_del_plan(cuotas, tasa):
+    """Tasa por cuota. Si solo quedan extraordinarias, su periodo no es mensual (suelen ser
+    semestrales o anuales): se toma la que trae el plan en su próxima cuota."""
+    if any(_es(c, 'FN') for c in cuotas) or not any(_es(c, 'CE') for c in cuotas):
+        return _d(tasa)
+    extras = [c for c in cuotas if _es(c, 'CE')]
+    capital = sum((_d(c['capital']) for c in extras), CERO)
+    return _d(extras[0]['intcte']) / capital if capital > 0 else _d(tasa)
+
+
+def recalcular_con_extraordinarias(cuotas, pendiente, tasa, modalidad, alcance):
+    """Recalcula un plan con FN y CE sin mezclar sus saldos.
+
+    ALCANCE_TODAS reparte el abono según lo que debe cada grupo; ALCANCE_MENSUALES lo
+    lleva a las FN y solo lo que sobre baja las CE. Las FN bajan según la modalidad; las CE
+    conservan su fecha y bajan de valor. Las demás (cuota inicial) no se tocan, salvo que el
+    abono cubra todas las FN y CE. Retorna (cambios, sobrante).
+    """
+    mensuales = [c for c in cuotas if _es(c, 'FN')]
+    extras = [c for c in cuotas if _es(c, 'CE')]
+    otras = [c for c in cuotas if not _es(c, 'FN') and not _es(c, 'CE')]
+    debe_mensuales, debe_extras, debe_otras = (
+        _falta_capital(g) for g in (mensuales, extras, otras))
+    abono = debe_mensuales + debe_extras + debe_otras - _d(pendiente)
+    a_financiacion = min(abono, debe_mensuales + debe_extras)
+    a_otras = abono - a_financiacion
+    if alcance == ALCANCE_TODAS and a_financiacion > 0:
+        a_mensuales = Decimal(round(
+            a_financiacion * debe_mensuales / (debe_mensuales + debe_extras)))
+        a_mensuales = max(a_mensuales, a_financiacion - debe_extras)
+    else:
+        a_mensuales = a_financiacion
+    a_mensuales = min(a_mensuales, debe_mensuales, a_financiacion)
+    a_extras = a_financiacion - a_mensuales
+
+    cambios, sobrante = [], CERO
+    if a_mensuales > 0:
+        if modalidad == REDUCIR_CUOTA:
+            cambios = _bajar_en_proporcion(mensuales, debe_mensuales - a_mensuales)
+        else:
+            cambios, sobrante = recalcular_cuotas(mensuales, debe_mensuales - a_mensuales, tasa)
+    if a_extras > 0:
+        cambios += _bajar_en_proporcion(extras, debe_extras - a_extras)
+    if a_otras > 0:
+        cambios += _bajar_en_proporcion(otras, debe_otras - a_otras)
+    return cambios, sobrante
+
+
+def _valor_habitual(valores):
+    """La cuota que más se repite; en empate, la primera."""
+    return max(dict.fromkeys(valores), key=valores.count) if valores else CERO
+
+
+def resumir_cambios(cuotas, cambios):
+    """Antes y después del plan futuro, para que el usuario compare las opciones.
+
+    `cuotas`: las de la entrada del recálculo, con `fecha`. Las que no están en `cambios`
+    quedan igual.
+    """
+    por_id = {c['idcta']: c for c in cuotas}
+    cambio_de = {c[1]: c for c in cambios}
+    plan = [cambio_de.get(c['idcta']) or
+            ('update', c['idcta'], _d(c['capital']), _d(c['intcte']), _d(c['cuota'])) for c in cuotas]
+    siguen = [c for c in plan if c[0] == 'update'
+              and (c[2] > _d(por_id[c[1]]['rcdocapital']) or c[3] > _d(por_id[c[1]]['rcdointcte']))]
+    interes = sum((max(c[3] - _d(por_id[c[1]]['rcdointcte']), CERO) for c in siguen), CERO)
+
+    def comparar(antes, despues):
+        tipo = 'FN' if any(_es(c, 'FN') for c in antes) else ''
+        return {
+            'cuotas_antes': len(antes), 'cuotas_despues': len(despues),
+            'valor_antes': _valor_habitual([_d(c['cuota']) for c in antes if _es(c, tipo)]),
+            'valor_despues': _valor_habitual([c[4] for c in despues if str(c[1]).startswith(tipo)]),
+            'fin_antes': antes[-1]['fecha'] if antes else None,
+            'fin_despues': por_id[despues[-1][1]]['fecha'] if despues else None,
+        }
+
+    if not tiene_extraordinarias(cuotas):
+        return {**comparar(cuotas, siguen), 'interes_despues': interes}
+    # Con extraordinarias, las mensuales se comparan aparte para no mezclar valores.
+    resumen = comparar([c for c in cuotas if _es(c, 'FN')],
+                       [c for c in siguen if str(c[1]).startswith('FN')])
+    ce = comparar([c for c in cuotas if _es(c, 'CE')],
+                  [c for c in siguen if str(c[1]).startswith('CE')])
+    return {**resumen, 'interes_despues': interes,
+            'ce_cuotas': ce['cuotas_antes'],
+            'ce_antes': ce['valor_antes'], 'ce_despues': ce['valor_despues']}
 
 
 # ---------------------------------------------------------------------------
@@ -278,17 +438,124 @@ def _restaurar_plan(proyecto, adj, foto):
     PlanPagos.objects.using(proyecto).bulk_create([PlanPagos(**fila) for fila in foto])
 
 
+def _preparar(proyecto, adj, fecha_corte, valor, cobro_mora, pagar_cuota_mes):
+    """Reparte el pago sin escribir nada. Lo usan la vista previa y la aplicación,
+    para que lo que se ve al validar sea lo que se guarda."""
+    saldos = list(_sin_sf(saldos_adj.objects.using(proyecto).filter(
+        adj=adj, saldocuota__gt=0)).order_by('fecha', 'idcta'))
+    vencidas = [c for c in saldos if c.fecha <= fecha_corte]
+    del_mes = [c for c in saldos if c.fecha > fecha_corte
+               and (c.fecha.year, c.fecha.month) == (fecha_corte.year, fecha_corte.month)]
+
+    entrada = []
+    for cuota in vencidas:
+        datos = PlanPagos.objects.using(proyecto).get(idcta=cuota.idcta).mora(dia_pago=fecha_corte)
+        mora = Decimal(round(_d(datos.get('valor')) * cobro_mora)) if cobro_mora > 0 else CERO
+        entrada.append({'idcta': cuota.idcta, 'saldocapital': cuota.saldocapital,
+                        'saldointcte': cuota.saldointcte, 'mora': mora,
+                        'saldomora': cuota.saldomora, 'fecha': cuota.fecha,
+                        'dias': datos.get('dias') or 0})
+    _, tras_vencidas = distribuir_en_vencidas(entrada, valor)
+    if pagar_cuota_mes:
+        entrada += [{'idcta': c.idcta, 'saldocapital': c.saldocapital,
+                     'saldointcte': c.saldointcte, 'mora': CERO, 'saldomora': c.saldomora,
+                     'fecha': c.fecha, 'dias': 0} for c in del_mes]
+    lineas, disponible = distribuir_en_vencidas(entrada, valor)
+
+    pagadas = {c['idcta'] for c in entrada}
+    vivas = list(_sin_sf(saldos_adj.objects.using(proyecto).filter(
+        adj=adj, saldocapital__gt=0, fecha__gt=fecha_corte)).order_by('fecha', 'idcta'))
+    vivas = [c for c in vivas if c.idcta not in pagadas]
+    pendiente = sum((_d(c.saldocapital) for c in vivas), CERO)
+    abono = min(disponible, pendiente)
+    planes = {p.idcta: p for p in PlanPagos.objects.using(proyecto).filter(
+        adj=adj, idcta__in=[c.idcta for c in vivas])}
+    return {
+        'lineas': lineas,
+        'info': {c['idcta']: c for c in entrada},
+        # Solo se ofrece pagar la cuota del mes si queda plata después de lo vencido.
+        'cuotas_mes': [{'idcta': c.idcta, 'fecha': c.fecha, 'saldo': _d(c.saldocuota)}
+                       for c in del_mes] if tras_vencidas > 0 else [],
+        'abono': abono,
+        'excedente': disponible - abono,
+        'pendiente': pendiente - abono,
+        'cuotas': [{
+            'idcta': c.idcta,
+            'fecha': c.fecha,
+            'cuota': planes[c.idcta].cuota,
+            'capital': planes[c.idcta].capital,
+            'intcte': planes[c.idcta].intcte,
+            'rcdocapital': c.rcdocapital,
+            'rcdointcte': c.rcdointcte,
+        } for c in vivas],
+    }
+
+
+def _recalcular(prep, tasa, modalidad, alcance):
+    if prep['pendiente'] > 0 and tiene_extraordinarias(prep['cuotas']):
+        cambios, sobrante = recalcular_con_extraordinarias(
+            prep['cuotas'], prep['pendiente'], tasa, modalidad, alcance)
+    elif prep['pendiente'] > 0 and modalidad == REDUCIR_CUOTA:
+        return bajar_valor_cuotas(prep['cuotas'], prep['pendiente'])
+    else:
+        cambios, sobrante = recalcular_cuotas(prep['cuotas'], prep['pendiente'],
+                                              tasa_del_plan(prep['cuotas'], tasa))
+    if sobrante > TOLERANCIA:
+        raise AbonoCapitalError(
+            f'Las cuotas del plan no alcanzan para cubrir el saldo; quedarían {sobrante:,.0f} sin cuota.'
+        )
+    return cambios
+
+
+def simular_abono_capital(*, proyecto, adj, fecha_corte, valor, cobro_mora,
+                          pagar_cuota_mes=False, alcance=ALCANCE_TODAS):
+    """Vista previa: cómo se reparte el pago y cómo quedaría el plan con cada modalidad.
+
+    No escribe nada. `opciones[modalidad]` trae el resumen, o {'error': mensaje}; queda
+    vacío si no hay abono o si el abono liquida el plan (no hay nada que escoger).
+    """
+    prep = _preparar(proyecto, adj, _a_fecha(fecha_corte), _d(valor), _d(cobro_mora),
+                     pagar_cuota_mes)
+    opciones = {}
+    if prep['abono'] > 0 and prep['pendiente'] > 0:
+        tasa = _d(Adjudicacion.objects.using(proyecto).get(pk=adj).tasafnc)
+        for modalidad in MODALIDADES:
+            try:
+                cambios = _recalcular(prep, tasa, modalidad, alcance)
+                opciones[modalidad] = resumir_cambios(prep['cuotas'], cambios)
+            except AbonoCapitalError as exc:
+                opciones[modalidad] = {'error': str(exc)}
+    return {
+        'lineas': [{**linea, 'fecha': prep['info'][linea['idcta']]['fecha'],
+                    'dias': prep['info'][linea['idcta']]['dias']} for linea in prep['lineas']],
+        'cuotas_mes': prep['cuotas_mes'],
+        'abono': prep['abono'],
+        'excedente': prep['excedente'],
+        'opciones': opciones,
+        'extraordinarias': bool(opciones) and tiene_extraordinarias(prep['cuotas']),
+    }
+
+
 def aplicar_abono_capital(*, proyecto, adj, nro_recibo, fecha, fecha_corte, valor,
-                          cobro_mora, user):
+                          cobro_mora, user, modalidad=REDUCIR_TIEMPO, pagar_cuota_mes=False,
+                          alcance=ALCANCE_TODAS):
     """Aplica un recibo como abono a capital.
 
     - `fecha`: fecha de los recaudos y de la cuota CO (la del recibo).
     - `fecha_corte`: hasta qué fecha se consideran cuotas vencidas (la del pago).
     - `cobro_mora`: fracción de la mora a cobrar (1 = toda, 0 = nada).
+    - `modalidad`: qué baja con el abono, REDUCIR_TIEMPO o REDUCIR_CUOTA.
+    - `alcance`: en planes con extraordinarias, ALCANCE_TODAS o ALCANCE_MENSUALES.
+    - `pagar_cuota_mes`: paga también las cuotas del mes de `fecha_corte` que no han
+      vencido, antes de abonar.
 
     No crea Recaudos_general ni registra saldo a favor: eso es del llamador.
     Lanza AbonoCapitalError si no se pudo aplicar; en ese caso no queda nada aplicado.
     """
+    if modalidad not in MODALIDADES:
+        raise AbonoCapitalError(f'La modalidad de abono "{modalidad}" no es válida.')
+    if alcance not in ALCANCES:
+        raise AbonoCapitalError(f'El alcance del abono "{alcance}" no es válido.')
     fecha = _a_fecha(fecha)
     fecha_corte = _a_fecha(fecha_corte) or fecha
     valor = _d(valor)
@@ -323,7 +590,8 @@ def aplicar_abono_capital(*, proyecto, adj, nro_recibo, fecha, fecha_corte, valo
     try:
         with transaction.atomic(using=proyecto):
             resultado = _aplicar(proyecto, adj, nro_recibo, fecha, fecha_corte, valor,
-                                 cobro_mora, usuario, tasa)
+                                 cobro_mora, usuario, tasa, modalidad, pagar_cuota_mes,
+                                 alcance)
             es_valido, errores = validar_integridad_plan(proyecto, adj, capital_plan_antes,
                                                          anomalias_antes)
             det = Recaudos.objects.using(proyecto).filter(
@@ -362,7 +630,8 @@ def aplicar_abono_capital(*, proyecto, adj, nro_recibo, fecha, fecha_corte, valo
     return resultado
 
 
-def _aplicar(proyecto, adj, nro_recibo, fecha, fecha_corte, valor, cobro_mora, usuario, tasa):
+def _aplicar(proyecto, adj, nro_recibo, fecha, fecha_corte, valor, cobro_mora, usuario, tasa,
+             modalidad, pagar_cuota_mes, alcance):
     hoy = datetime.datetime.today()
 
     def crear_recaudo(idcta, capital, interes, mora, moralqd):
@@ -372,58 +641,27 @@ def _aplicar(proyecto, adj, nro_recibo, fecha, fecha_corte, valor, cobro_mora, u
             fechaoperacion=hoy, usuario=usuario, estado='Aprobado',
         )
 
-    # PASO 1: cuotas vencidas a la fecha de corte.
-    vencidas = list(_sin_sf(saldos_adj.objects.using(proyecto).filter(
-        adj=adj, saldocuota__gt=0, fecha__lte=fecha_corte)).order_by('fecha'))
-    entrada = []
-    for cuota in vencidas:
-        mora = CERO
-        if cobro_mora > 0:
-            datos = PlanPagos.objects.using(proyecto).get(idcta=cuota.idcta).mora(dia_pago=fecha_corte)
-            mora = Decimal(round(_d(datos.get('valor')) * cobro_mora))
-        entrada.append({'idcta': cuota.idcta, 'saldocapital': cuota.saldocapital,
-                        'saldointcte': cuota.saldointcte, 'mora': mora,
-                        'saldomora': cuota.saldomora})
-    lineas, disponible = distribuir_en_vencidas(entrada, valor)
-    moralqd = {c['idcta']: c['saldomora'] for c in entrada}
+    prep = _preparar(proyecto, adj, fecha_corte, valor, cobro_mora, pagar_cuota_mes)
+    lineas, abono = prep['lineas'], prep['abono']
+
+    # PASO 1: cuotas vencidas a la fecha de corte y, si se pidió, la del mes.
     for linea in lineas:
         crear_recaudo(linea['idcta'], linea['capital'], linea['interes'], linea['mora'],
-                      moralqd.get(linea['idcta']) or 0)
+                      prep['info'][linea['idcta']]['saldomora'] or 0)
 
     tipos = {linea['idcta'][:2] for linea in lineas}
     resultado = {
         'lineas_vencidas': lineas,
         'es_ci': 'CI' in tipos, 'es_fn': 'FN' in tipos,
         'es_ce': 'CE' in tipos, 'es_co': 'CO' in tipos,
-        'abono': CERO, 'excedente': CERO, 'idcta_co': None,
+        'abono': CERO, 'excedente': prep['excedente'], 'idcta_co': None,
         'cuotas_eliminadas': [], 'cuotas_recalculadas': [],
     }
-    if disponible <= 0:
-        return resultado
-
-    # PASO 2: abono a capital sobre las cuotas futuras.
-    vivas = list(_sin_sf(saldos_adj.objects.using(proyecto).filter(
-        adj=adj, saldocapital__gt=0, fecha__gt=fecha_corte)).order_by('fecha'))
-    pendiente = sum((_d(c.saldocapital) for c in vivas), CERO)
-    abono = min(disponible, pendiente)
-    resultado['excedente'] = disponible - abono
     if abono <= 0:
         return resultado
 
-    planes = {p.idcta: p for p in PlanPagos.objects.using(proyecto).filter(
-        adj=adj, idcta__in=[c.idcta for c in vivas])}
-    entrada = [{
-        'idcta': c.idcta,
-        'cuota': planes[c.idcta].cuota,
-        'intcte': planes[c.idcta].intcte,
-        'rcdocapital': c.rcdocapital,
-        'rcdointcte': c.rcdointcte,
-    } for c in vivas]
-    cambios, sobrante = recalcular_cuotas(entrada, pendiente - abono, tasa)
-    if sobrante > TOLERANCIA:
-        raise AbonoCapitalError(
-            f'Las cuotas del plan no alcanzan para cubrir el saldo; quedarían {sobrante:,.0f} sin cuota.'
-        )
+    # PASO 2: abono a capital sobre las cuotas futuras.
+    cambios = _recalcular(prep, tasa, modalidad, alcance)
 
     nro, idcta_co = _siguiente_idcta_co(proyecto, adj)
     PlanPagos.objects.using(proyecto).create(

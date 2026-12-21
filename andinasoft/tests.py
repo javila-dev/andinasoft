@@ -13,16 +13,20 @@ from andinasoft.abono_capital_service import (
     SIN_ANOMALIAS,
     AbonoCapitalError,
     avisos_previos,
+    bajar_valor_cuotas,
     comparar_anomalias,
     distribuir_en_vencidas,
+    recalcular_con_extraordinarias,
     recalcular_cuotas,
+    resumir_cambios,
+    tasa_del_plan,
 )
 
 D = Decimal
 
 
 def _cuota(idcta, cuota, intcte=1, rcdocapital=0, rcdointcte=0):
-    return {'idcta': idcta, 'cuota': D(cuota), 'intcte': D(intcte),
+    return {'idcta': idcta, 'cuota': D(cuota), 'intcte': D(intcte), 'capital': D(cuota) - D(intcte),
             'rcdocapital': D(rcdocapital), 'rcdointcte': D(rcdointcte)}
 
 
@@ -143,6 +147,198 @@ class RecalcularCuotasTests(SimpleTestCase):
         self.assertEqual(sobrante, D('150'))
 
 
+class BajarValorCuotasTests(SimpleTestCase):
+    """Modalidad "reducir la cuota": mismas fechas, cuota menor."""
+
+    def _plan(self, n, tasa, capital):
+        """Plan de cuota fija real: interés sobre el saldo y la última cierra."""
+        tasa, saldo = D(tasa), D(capital)
+        cuota = D(round(saldo * tasa / (1 - (1 + tasa) ** -n))) if tasa else D(round(saldo / n))
+        plan = []
+        for i in range(1, n + 1):
+            interes = D(round(saldo * tasa))
+            cap = saldo if i == n else cuota - interes
+            plan.append(_cuota(f'FN{i}', cap + interes, intcte=interes))
+            saldo -= cap
+        return plan
+
+    def test_misma_cantidad_de_cuotas_y_cuota_fija_del_nuevo_saldo(self):
+        cambios = bajar_valor_cuotas(self._plan(12, '0.01', 12_000_000), D('6000000'))
+        self.assertEqual([c[0] for c in cambios], ['update'] * 12)
+        self.assertEqual(sum(c[2] for c in cambios), D('6000000'))
+        # Cuota fija para 6.000.000 a 12 meses al 1%: 533.093
+        for cambio in cambios:
+            self.assertLess(abs(cambio[4] - D('533093')), 15)
+        self.assertEqual(len({c[4] for c in cambios[:-1]}), 1)
+        self.assertLessEqual(abs(cambios[0][3] - D('60000')), 1)  # 1% de 6.000.000
+
+    def test_no_toca_cuota_inicial_ni_extraordinaria(self):
+        cuotas = ([_cuota('CI1', 500_000, intcte=0)] + self._plan(10, '0.01', 5_000_000)
+                  + [_cuota('CE1', 300_000, intcte=20_000)])
+        cambios = bajar_valor_cuotas(cuotas, D('3780000'))  # abona 2.000.000 de 5.780.000
+        self.assertEqual({c[1][:2] for c in cambios}, {'FN'})
+        self.assertEqual(sum(c[2] for c in cambios), D('3000000'))
+
+    def test_si_el_abono_cubre_la_financiacion_bajan_todas(self):
+        cuotas = [_cuota('CI1', 1_000_000, intcte=0), _cuota('CI2', 1_000_000, intcte=0),
+                  _cuota('FN1', 500_000, intcte=0), _cuota('FN2', 500_000, intcte=0)]
+        cambios = bajar_valor_cuotas(cuotas, D('1500000'))
+        self.assertEqual([c[4] for c in cambios], [D('500000'), D('500000'), D('250000'), D('250000')])
+
+    def test_conserva_capital_y_anticipos_y_nunca_sube_la_cuota(self):
+        rnd = random.Random(23)
+        for _ in range(200):
+            capital = rnd.randrange(5_000_000, 90_000_000)
+            cuotas = self._plan(rnd.randrange(2, 60), rnd.choice(['0', '0.0099', '0.015']), capital)
+            if rnd.random() < 0.5:
+                cuotas[0]['rcdocapital'] = D(rnd.randrange(1, int(cuotas[0]['capital'])))
+                cuotas[0]['rcdointcte'] = cuotas[0]['intcte']
+            debe = capital - cuotas[0]['rcdocapital']
+            pendiente = D(rnd.randrange(1, int(debe)))
+            cambios = bajar_valor_cuotas(cuotas, pendiente)
+            por_id = {c['idcta']: c for c in cuotas}
+            total = D(0)
+            for cambio in cambios:
+                cta = por_id[cambio[1]]
+                if cambio[0] == 'delete':
+                    self.assertEqual(cta['rcdocapital'] + cta['rcdointcte'], 0)
+                    continue
+                _, _, cap, interes, valor = cambio
+                self.assertGreaterEqual(cap, cta['rcdocapital'])
+                self.assertGreaterEqual(interes, cta['rcdointcte'])
+                self.assertLessEqual(interes, cta['intcte'])
+                self.assertEqual(cap + interes, valor)
+                self.assertLessEqual(valor, cta['cuota'] + 60)
+                total += cap
+            self.assertEqual(total, pendiente + cuotas[0]['rcdocapital'])
+
+    def test_resumen_compara_antes_y_despues(self):
+        cuotas = [{**c, 'fecha': i} for i, c in enumerate(self._plan(12, '0.01', 12_000_000), 1)]
+        cuotas.append({**_cuota('CE1', 100_000, intcte=0), 'fecha': 13})
+        tiempo = resumir_cambios(cuotas, recalcular_cuotas(cuotas, D('6000000'), D('0.01'))[0])
+        cuota = resumir_cambios(cuotas, bajar_valor_cuotas(cuotas, D('6000000')))
+        self.assertEqual(tiempo['valor_despues'], tiempo['valor_antes'])
+        self.assertLess(tiempo['cuotas_despues'], 12)
+        self.assertLess(tiempo['fin_despues'], tiempo['fin_antes'])
+        self.assertEqual((cuota['cuotas_despues'], cuota['fin_despues']), (12, 12))
+        self.assertLess(cuota['valor_despues'], cuota['valor_antes'])
+        self.assertLess(tiempo['interes_despues'], cuota['interes_despues'])
+
+
+class PlanConExtraordinariasTests(SimpleTestCase):
+    """FN y CE liquidan interés sobre su propio saldo (así nacen los planes)."""
+
+    TASA = D('0.015')
+
+    def setUp(self):
+        plan = BajarValorCuotasTests()._plan
+        fn = [{**c, 'fecha': i} for i, c in enumerate(plan(24, '0.015', 20_000_000), 1)]
+        ce = [{**c, 'idcta': f'CE{i}', 'fecha': i * 6} for i, c in enumerate(plan(4, '0.09', 10_000_000), 1)]
+        self.cuotas = sorted(fn + ce, key=lambda c: (c['fecha'], c['idcta']))
+        self.interes = sum(c['intcte'] for c in self.cuotas)
+
+    def _recalcular(self, pendiente, modalidad, alcance):
+        cambios, sobrante = recalcular_con_extraordinarias(
+            self.cuotas, D(pendiente), self.TASA, modalidad, alcance)
+        self.assertLessEqual(sobrante, 1)
+        hechos = {c[1]: c for c in cambios}
+        plan = {}
+        for c in self.cuotas:
+            nuevo = hechos.get(c['idcta'], ('update', c['idcta'], c['capital'], c['intcte'], c['cuota']))
+            if nuevo[0] == 'update':
+                self.assertEqual(nuevo[2] + nuevo[3], nuevo[4])
+                self.assertLessEqual(nuevo[4], c['cuota'] + 60)
+                plan[c['idcta']] = nuevo
+        self.assertEqual(sum(c[2] for c in plan.values()), D(pendiente))
+        self.assertLessEqual(sum(c[3] for c in plan.values()), self.interes)
+        return plan
+
+    def test_todas_baja_en_proporcion(self):
+        plan = self._recalcular('15000000', 'cuota', 'todas')
+        for c in self.cuotas:
+            self.assertLess(abs(plan[c['idcta']][4] - c['cuota'] / 2), 40)
+
+    def test_tiempo_todas_acorta_mensuales_y_baja_extraordinarias(self):
+        plan = self._recalcular('15000000', 'tiempo', 'todas')
+        self.assertEqual(sum(c[2] for i, c in plan.items() if i[:2] == 'CE'), D('5000000'))
+        self.assertLess(len([i for i in plan if i[:2] == 'FN']), 24)
+        self.assertEqual(plan['FN1'][3], D('150000'))  # 1,5% de los 10.000.000 de las FN
+
+    def test_solo_mensuales_no_toca_las_extraordinarias(self):
+        for modalidad in ('tiempo', 'cuota'):
+            plan = self._recalcular('25000000', modalidad, 'mensuales')
+            for c in self.cuotas:
+                if c['idcta'].startswith('CE'):
+                    self.assertEqual(plan[c['idcta']][4], c['cuota'])
+
+    def test_solo_mensuales_lo_que_sobra_baja_las_extraordinarias(self):
+        for modalidad in ('tiempo', 'cuota'):
+            plan = self._recalcular('5000000', modalidad, 'mensuales')
+            self.assertEqual({i[:2] for i in plan}, {'CE'})
+
+    def test_abonos_de_cualquier_tamano(self):
+        for pendiente in (1, 10, 999, 1_234_567, 19_999_999, 29_000_001, 29_999_990):
+            for modalidad in ('tiempo', 'cuota'):
+                for alcance in ('todas', 'mensuales'):
+                    with self.subTest(pendiente=pendiente, modalidad=modalidad, alcance=alcance):
+                        self._recalcular(pendiente, modalidad, alcance)
+
+    def test_tasa_cuando_solo_quedan_extraordinarias(self):
+        solo_ce = [c for c in self.cuotas if c['idcta'].startswith('CE')]
+        self.assertEqual(tasa_del_plan(solo_ce, self.TASA), D('0.09'))
+        self.assertEqual(tasa_del_plan(self.cuotas, self.TASA), self.TASA)
+
+    def test_no_toca_la_cuota_inicial(self):
+        ci = [{'idcta': f'CI{i}', 'fecha': i, 'cuota': D(2_000_000), 'capital': D(2_000_000),
+               'intcte': D(0), 'rcdocapital': D(0), 'rcdointcte': D(0)} for i in (1, 2)]
+        self.cuotas = sorted(ci + self.cuotas, key=lambda c: (c['fecha'], c['idcta']))
+        for modalidad in ('tiempo', 'cuota'):
+            for alcance in ('todas', 'mensuales'):
+                plan = self._recalcular('19000000', modalidad, alcance)
+                self.assertEqual([plan[i][4] for i in ('CI1', 'CI2')], [2_000_000, 2_000_000])
+                # Solo baja si ya no queda nada de mensuales ni extraordinarias.
+                plan = self._recalcular('3000000', modalidad, alcance)
+                self.assertEqual({i[:2] for i in plan}, {'CI'})
+
+    def test_tasa_con_cuota_inicial_y_extraordinarias(self):
+        ci = [{'idcta': 'CI1', 'capital': D(2_000_000), 'intcte': D(0)}]
+        solo_ce = [c for c in self.cuotas if c['idcta'].startswith('CE')]
+        self.assertEqual(tasa_del_plan(ci + solo_ce, self.TASA), D('0.09'))
+
+    def test_resumen_no_cuenta_el_interes_ya_pagado(self):
+        antes = resumir_cambios(self.cuotas, [])['interes_despues']
+        self.cuotas[0] = {**self.cuotas[0], 'rcdointcte': D(20_000)}
+        self.assertEqual(resumir_cambios(self.cuotas, [])['interes_despues'], antes - 20_000)
+
+    def test_resumen_separa_mensuales_y_extraordinarias(self):
+        cambios, _ = recalcular_con_extraordinarias(self.cuotas, D('15000000'), self.TASA, 'cuota', 'todas')
+        r = resumir_cambios(self.cuotas, cambios)
+        self.assertEqual((r['cuotas_antes'], r['cuotas_despues'], r['ce_cuotas']), (24, 24, 4))
+        self.assertLess(r['ce_despues'], r['ce_antes'])
+
+
+class OpcionesAbonoTests(SimpleTestCase):
+    """Lo que escoge el usuario manda; lo que falta sale de la solicitud."""
+
+    def _opciones(self, modalidad, mes, solicitud=None, numsolic='7', alcance=None):
+        from unittest.mock import patch
+        from andinasoft.views import _opciones_abono
+        with patch('andinasoft.views.recibos_internos') as modelo:
+            modelo.objects.using.return_value.filter.return_value.first.return_value = solicitud
+            r = _opciones_abono({'abono_modalidad': modalidad, 'pagar_cuota_mes': mes,
+                                 'abono_alcance': alcance}, numsolic)
+            return r['modalidad'], r['pagar_cuota_mes'], r['alcance']
+
+    def test_prioridades(self):
+        from types import SimpleNamespace
+        solicitud = SimpleNamespace(abono_modalidad='cuota', abono_paga_cuota_mes=True, abono_alcance='mensuales')
+        vieja = SimpleNamespace(abono_modalidad=None, abono_paga_cuota_mes=None, abono_alcance=None)
+        self.assertEqual(self._opciones('', '', solicitud), ('cuota', True, 'mensuales'))
+        self.assertEqual(self._opciones('tiempo', 'no', solicitud, alcance='todas'), ('tiempo', False, 'todas'))
+        self.assertEqual(self._opciones('', 'si', vieja), ('tiempo', True, 'todas'))
+        self.assertEqual(self._opciones(None, None, None, numsolic=None), ('tiempo', False, 'todas'))
+
+
 class GuardarRecaudoAbonoTests(SimpleTestCase):
     """El recibo nuevo marcado como abono delega en el servicio y no se crea si falla."""
 
@@ -179,6 +375,7 @@ class GuardarRecaudoAbonoTests(SimpleTestCase):
         kwargs = abono.call_args.kwargs
         self.assertEqual((kwargs['nro_recibo'], kwargs['valor'], kwargs['fecha_corte'], kwargs['cobro_mora']),
                          ('999', 5000000, '2026-11-24', 1))
+        self.assertEqual((kwargs['modalidad'], kwargs['pagar_cuota_mes']), ('tiempo', False))
 
 
 class DistribuirEnVencidasTests(SimpleTestCase):

@@ -7,6 +7,7 @@ from django.db.models import Avg, Max, Min, Sum, Q
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from andina.decorators import check_perms, group_perm_required
+from andinasoft.abono_capital_service import MODALIDADES, REDUCIR_TIEMPO
 from andinasoft.create_pdf import GenerarPDF
 from andinasoft.utilities import Utilidades, pdf_gen, pdf_gen_weasy, file_response_from_pdf_root
 from andinasoft.models import clientes, proyectos
@@ -45,6 +46,13 @@ def _get_file_hash(uploaded_file):
         hasher.update(chunk)
     uploaded_file.seek(0)
     return hasher.hexdigest()
+
+
+def _modalidad_abono(abono_capital, modalidad):
+    """Qué reduce el abono; None si la solicitud no es un abono a capital."""
+    if not abono_capital:
+        return None
+    return modalidad if modalidad in MODALIDADES else REDUCIR_TIEMPO
 
 
 def _parse_date_param(value):
@@ -114,6 +122,7 @@ def api_pending_receipts(request):
             'valor': registro.valor,
             'condonacion': registro.condonacion,
             'abono_capital': registro.abono_capital,
+            'abono_modalidad': registro.abono_modalidad,
             'fecha_solicitud': registro.fecha.isoformat(),
             'fecha_pago': registro.fecha_pago.isoformat(),
             'usuario_solicita': registro.usuario_solicita.get_full_name() or registro.usuario_solicita.username,
@@ -382,13 +391,14 @@ def solicitar_recibo_interno(request):
                     obj_editar.valor = valor
                     obj_editar.condonacion = condona_mora
                     obj_editar.abono_capital = abono_capital
+                    obj_editar.abono_modalidad = _modalidad_abono(abono_capital, request.POST.get('abono_modalidad'))
                     obj_editar.cliente = cliente
                     if soporte:
                         obj_editar.soporte = soporte
                         obj_editar.soporte_hash = soporte_hash
                     update_fields = [
                         'proyecto', 'fecha_pago', 'valor', 'condonacion',
-                        'abono_capital', 'cliente',
+                        'abono_capital', 'abono_modalidad', 'cliente',
                     ]
                     if soporte:
                         update_fields.extend(['soporte', 'soporte_hash'])
@@ -404,6 +414,7 @@ def solicitar_recibo_interno(request):
                         proyecto = proyecto_obj,fecha_pago = fecha_pago,
                         valor = valor, soporte = soporte, usuario_solicita = request.user,
                         condonacion = condona_mora, abono_capital = abono_capital, cliente = cliente,
+                        abono_modalidad = _modalidad_abono(abono_capital, request.POST.get('abono_modalidad')),
                         soporte_hash = soporte_hash
                     )
 

@@ -1,6 +1,7 @@
 {%extends 'base.html'%}
 {%load crispy_forms_tags%}
 {%load l10n%}
+{%load humanize%}
 {%load static%}
 {%block title%}Tesoreria | Nuevo recaudos{%endblock%}
 {%block style%}
@@ -57,6 +58,25 @@
     }
     #modalMovimientosBanco tr.mvto-coincide-valor:not(.mvto-ya-asociado) {
         background-color: #fff8e1;
+    }
+    #opciones-abono {
+        border: 1px solid #dee2e6;
+        border-radius: .25rem;
+        padding: .75rem 1rem;
+        margin-bottom: 1rem;
+    }
+    #opciones-abono label.opcion-abono {
+        display: block;
+        height: 100%;
+        margin: 0;
+        padding: .6rem .75rem;
+        border: 1px solid #dee2e6;
+        border-radius: .25rem;
+        cursor: pointer;
+    }
+    #opciones-abono label.opcion-abono.elegida {
+        border-color: #17a2b8;
+        background-color: #e8f6f8;
     }
     #resumen-seleccion-mvto {
         font-size: 0.9rem;
@@ -137,6 +157,74 @@
             <div class="col-xs-12 col-lg-12">
                 {{form.concepto|as_crispy_field}}
             </div>
+        </div>
+        <div id="opciones-abono" style="display:none;">
+            {% if abono_info.cuotas_mes %}
+            <p class="mb-1">
+                <strong>Hay una cuota de este mes que aún no vence:</strong>
+                {% for c in abono_info.cuotas_mes %}{{c.idcta}} del {{c.fecha|date:'d/m/Y'}} por ${{c.saldo|floatformat:0|intcomma}}{% if not forloop.last %}, {% endif %}{% endfor %}.
+                ¿Se paga con este recibo?
+            </p>
+            <div class="form-row mb-3">
+                <div class="col-md-6 mb-2">
+                    <label class="opcion-abono">
+                        <input type="radio" name="pagar_cuota_mes" value="no" {% if not abono_info.pagar_cuota_mes %}checked{% endif %}>
+                        <strong>No, todo a capital</strong>
+                        <span class="d-block small text-muted">La cuota sigue pendiente, con el valor que quede tras el abono.</span>
+                    </label>
+                </div>
+                <div class="col-md-6 mb-2">
+                    <label class="opcion-abono">
+                        <input type="radio" name="pagar_cuota_mes" value="si" {% if abono_info.pagar_cuota_mes %}checked{% endif %}>
+                        <strong>Sí, pagar la cuota primero</strong>
+                        <span class="d-block small text-muted">Se pagan ${{abono_info.total_cuotas_mes|floatformat:0|intcomma}} y lo que sobre va a capital.</span>
+                    </label>
+                </div>
+            </div>
+            {% endif %}
+            {% if abono_info.extraordinarias %}
+            <p class="mb-1"><strong>El plan tiene cuotas extraordinarias.</strong> ¿A qué cuotas va el abono?</p>
+            <div class="form-row mb-3">
+                <div class="col-md-6 mb-2">
+                    <label class="opcion-abono">
+                        <input type="radio" name="abono_alcance" value="todas" {% if abono_info.alcance != 'mensuales' %}checked{% endif %}>
+                        <strong>A todas, en proporción</strong>
+                        <span class="d-block small text-muted">Baja lo que se debe de las mensuales y de las extraordinarias.</span>
+                    </label>
+                </div>
+                <div class="col-md-6 mb-2">
+                    <label class="opcion-abono">
+                        <input type="radio" name="abono_alcance" value="mensuales" {% if abono_info.alcance == 'mensuales' %}checked{% endif %}>
+                        <strong>Solo a las mensuales</strong>
+                        <span class="d-block small text-muted">Las extraordinarias quedan como se pactaron; solo bajan si sobra abono.</span>
+                    </label>
+                </div>
+            </div>
+            {% endif %}
+            {% if abono_info and not abono_info.opciones %}
+            <p class="mb-0">
+                {% if abono_info.abono > 0 %}El abono cubre todo el saldo del plan: no quedan cuotas por reducir.{% else %}El pago se va todo en cuotas: no queda valor para abonar a capital.{% endif %}
+            </p>
+            <input type="hidden" name="abono_modalidad" value="{{abono_info.modalidad}}">
+            {% else %}
+            <p class="mb-1"><strong>¿Qué se reduce con el abono?</strong></p>
+            <div class="form-row">
+                <div class="col-md-6 mb-2">
+                    <label class="opcion-abono">
+                        <input type="radio" name="abono_modalidad" value="tiempo" {% if abono_info.modalidad != 'cuota' %}checked{% endif %}>
+                        <strong>El tiempo</strong>
+                        {% include 'resumen_abono.html' with opcion=abono_info.opciones.tiempo ayuda='Sigue pagando la misma cuota y termina antes.' %}
+                    </label>
+                </div>
+                <div class="col-md-6 mb-2">
+                    <label class="opcion-abono">
+                        <input type="radio" name="abono_modalidad" value="cuota" {% if abono_info.modalidad == 'cuota' %}checked{% endif %}>
+                        <strong>La cuota</strong>
+                        {% include 'resumen_abono.html' with opcion=abono_info.opciones.cuota ayuda='Paga una cuota menor hasta la misma fecha.' %}
+                    </label>
+                </div>
+            </div>
+            {% endif %}
         </div>
         <div class='container'>
             <div class="col-md-12 text-center">
@@ -237,9 +325,9 @@
         </div>
         <div class="modal-body">
         {%if link%}
-            <a href="{{ruta_link}}" class='lead text-center'><p class='lead' id='mensaje-alerta'></p></a>
+            <a href="{{ruta_link}}" class='lead text-center'><p class='lead' id='mensaje-alerta' style="white-space: pre-line"></p></a>
         {%else%}
-            <p class='lead' id='mensaje-alerta'></p>
+            <p class='lead' id='mensaje-alerta' style="white-space: pre-line"></p>
         {%endif%}
         </div>
         <div class="modal-footer">
@@ -282,7 +370,7 @@
         $('#numrecibo').val('{{num_recibo.consecutivo}}');
         $('#idtercero').val('{{titulares.IdTercero1}}');
     </script>
-    {%if guardar and verif_valor%}
+    {%if guardar%}
     <script>
         function replaceAll(value){
             var valor_recibo=value
@@ -317,7 +405,31 @@
         });
     </script>
     {%endif%}
-    {%if guardar and not verif_valor%}
+    <script>
+        // Opciones del abono: se muestran al marcarlo y, si ya se validó, cambiar una
+        // vuelve a validar para que el detalle siempre sea lo que se va a guardar.
+        $(document).ready(function(){
+            const $opciones = $('#opciones-abono');
+            const yaValidado = {{guardar|yesno:'true,false'}};
+            const pintar = function(){
+                $opciones.toggle($('#abonocapital').is(':checked'));
+                $opciones.find('label.opcion-abono').each(function(){
+                    $(this).toggleClass('elegida', $(this).find('input').is(':checked'));
+                });
+            };
+            $('#abonocapital').add($opciones.find('input[type=radio]')).on('change', function(){
+                pintar();
+                if (yaValidado){
+                    $('#btn-abrir-modal-movimientos').prop('disabled', true);
+                    // Para recalcular no hace falta la forma de pago (viene vacía desde una solicitud).
+                    const completo = $('#valor_recibo').val() && $('input[name="fecha_pago"]').val();
+                    $('input[name="validar-recaudo"]').prop('formNoValidate', !!completo).click();
+                }
+            });
+            pintar();
+        });
+    </script>
+    {%if guardar and not verif_valor and not validation_alerts%}
     <script>
         $('#alerta-general').modal('show')
         document.getElementById('mensaje-alerta').innerHTML='El valor a pagar no puede ser mayor al plan de pagos pendientes';
@@ -334,8 +446,8 @@
     {%if alerta%}
     <script>
         $('#alerta-general').modal('show')
-        document.getElementById('mensaje-alerta').innerHTML='{{mensaje}}';
-        document.getElementById('titulo-alerta').innerHTML='{{titulo}}';
+        document.getElementById('mensaje-alerta').innerHTML='{{mensaje|force_escape|escapejs}}';
+        document.getElementById('titulo-alerta').innerHTML='{{titulo|force_escape|escapejs}}';
     </script>
     {%endif%}
     {%if validation_alerts%}

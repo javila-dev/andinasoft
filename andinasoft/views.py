@@ -58,7 +58,11 @@ from andinasoft.edades_cartera_service import edades_cartera_snapshot
 from andinasoft.recaudos_terceros_service import informe_recaudos_terceros, excel_recaudos_terceros
 from andinasoft.cartera_gestor_service import asignar_gestor, listar_gestores_opciones
 from andinasoft.estado_cuenta_service import build_estado_cuenta_context
-from andinasoft.abono_capital_service import AbonoCapitalError, aplicar_abono_capital
+from andinasoft.abono_capital_service import (
+    ALCANCE_MENSUALES, ALCANCE_TODAS, ALCANCES, MODALIDADES, REDUCIR_CUOTA, REDUCIR_TIEMPO,
+    AbonoCapitalError, aplicar_abono_capital,
+    simular_abono_capital,
+)
 from andinasoft.ajuste_capital_service import (
     aplicar_ajuste_valor_a_capital,
     recortar_plan_a_capital_pagado,
@@ -988,6 +992,36 @@ def _parse_bool(value):
     return True if str(value).lower() in ('true', 'on', '1', 'si') else False
 
 
+def _opciones_abono(datos, numsolicitud):
+    """Opciones del abono a capital, como las reciben simular/aplicar_abono_capital.
+
+    Lo que no llega en `datos` se toma de la solicitud (así también la respeta la API). Sin
+    solicitud: reduce tiempo, baja todo en proporción y no paga la cuota del mes."""
+    modalidad, alcance = datos.get('abono_modalidad'), datos.get('abono_alcance')
+    pagar_cuota_mes = datos.get('pagar_cuota_mes')
+    solicitud = None
+    if not (modalidad and alcance and pagar_cuota_mes) and str(numsolicitud or '').strip().isdigit():
+        solicitud = recibos_internos.objects.using('default').filter(pk=numsolicitud).first()
+    if modalidad not in MODALIDADES:
+        modalidad = (solicitud and solicitud.abono_modalidad) or REDUCIR_TIEMPO
+    if alcance not in ALCANCES:
+        alcance = (solicitud and solicitud.abono_alcance) or ALCANCE_TODAS
+    if pagar_cuota_mes:
+        pagar = _parse_bool(pagar_cuota_mes)
+    else:
+        pagar = bool(solicitud and solicitud.abono_paga_cuota_mes)
+    return {'modalidad': modalidad, 'alcance': alcance, 'pagar_cuota_mes': pagar}
+
+
+def _guardar_opciones_abono(solicitud, opciones):
+    """Deja en la solicitud lo que se aplicó, por si después hay que reaplicar el recibo.
+    Retorna los campos para `update_fields`."""
+    solicitud.abono_modalidad = opciones['modalidad']
+    solicitud.abono_alcance = opciones['alcance']
+    solicitud.abono_paga_cuota_mes = opciones['pagar_cuota_mes']
+    return ['abono_modalidad', 'abono_alcance', 'abono_paga_cuota_mes']
+
+
 def _validar_recaudo_context(request, proyecto, adj, titulares, saldos_cuotas, consecutivo, form_token, post_data):
     total_cap = 0
     total_intcte = 0
@@ -1034,7 +1068,45 @@ def _validar_recaudo_context(request, proyecto, adj, titulares, saldos_cuotas, c
     else:
         cobro_mora = decimal.Decimal(1 - (float(procentaje_condonado) / 100))
     recaudo = []
-    for cuota in saldos_cuotas:
+    verif_pago = True
+    alerts = []
+    abono_info = None
+    if abonocapital:
+        # Misma cuenta que hace el guardado, para que la vista previa no difiera.
+        opciones_abono = _opciones_abono(post_data, numsolic)
+        simulacion = simular_abono_capital(
+            proyecto=proyecto, adj=adj, fecha_corte=fecha_pago, valor=valor_pagado,
+            cobro_mora=cobro_mora, pagar_cuota_mes=opciones_abono['pagar_cuota_mes'],
+            alcance=opciones_abono['alcance'],
+        )
+        for linea in simulacion['lineas']:
+            count_cuota += linea['dias'] == 0
+            total_cap += linea['capital']
+            total_intcte += linea['interes']
+            total_intmora += linea['mora']
+            recaudo.append((linea['fecha'], linea['idcta'], linea['capital'], linea['interes'],
+                            linea['dias'], linea['mora'],
+                            linea['capital'] + linea['interes'] + linea['mora']))
+        if simulacion['abono'] > 0:
+            total_cap += simulacion['abono']
+            recaudo.append((fecha_pago, 'ABONO', simulacion['abono'], 0, 0, 0, simulacion['abono']))
+        abono_info = {
+            **opciones_abono,
+            'extraordinarias': simulacion['extraordinarias'],
+            'cuotas_mes': simulacion['cuotas_mes'],
+            'total_cuotas_mes': sum(c['saldo'] for c in simulacion['cuotas_mes']),
+            'abono': simulacion['abono'],
+            'opciones': simulacion['opciones'],
+        }
+        error_modalidad = simulacion['opciones'].get(opciones_abono['modalidad'], {}).get('error')
+        if error_modalidad:
+            verif_pago = False
+            alerts.append({
+                'code': 'ABONO_CAPITAL_NO_APLICABLE',
+                'message': error_modalidad,
+                'severity': 'error',
+            })
+    for cuota in [] if abonocapital else saldos_cuotas:
         if valor_pagado == 0:
             break
         elif str(getattr(cuota, 'idcta', '') or '').startswith('SF'):
@@ -1044,52 +1116,44 @@ def _validar_recaudo_context(request, proyecto, adj, titulares, saldos_cuotas, c
         elif cuota.pendiente().get('total') <= 0:
             pass
         else:
-            if abonocapital and (cuota.fecha > datetime.date.today()):
-                recaudo.append((fecha_pago, 'ABONO', valor_pagado, 0, 0, 0, valor_pagado))
-                total_cap += valor_pagado
-                valor_pagado = 0
+            datos_mora = cuota.mora(dia_pago=fecha_pago)
+            saldo_pendiente = cuota.pendiente()
+            if datos_mora.get('dias') == 0:
+                count_cuota += 1
+            capital = saldo_pendiente.get('capital')
+            intcte = saldo_pendiente.get('interes')
+            intmora = round(datos_mora.get('valor') * cobro_mora, 0)
+            if valor_pagado >= intmora:
+                mora_pagada = intmora
+                valor_pagado -= intmora
             else:
-                datos_mora = cuota.mora(dia_pago=fecha_pago)
-                saldo_pendiente = cuota.pendiente()
-                if datos_mora.get('dias') == 0:
-                    count_cuota += 1
-                capital = saldo_pendiente.get('capital')
-                intcte = saldo_pendiente.get('interes')
-                intmora = round(datos_mora.get('valor') * cobro_mora, 0)
-                if valor_pagado >= intmora:
-                    mora_pagada = intmora
-                    valor_pagado -= intmora
-                else:
-                    mora_pagada = valor_pagado
-                    valor_pagado -= valor_pagado
-                if valor_pagado >= intcte:
-                    intcte_pagado = intcte
-                    valor_pagado -= intcte
-                else:
-                    intcte_pagado = valor_pagado
-                    valor_pagado -= valor_pagado
-                if valor_pagado >= capital:
-                    capital_pagado = capital
-                    valor_pagado -= capital
-                else:
-                    capital_pagado = valor_pagado
-                    valor_pagado -= valor_pagado
-                total_cap += capital_pagado
-                total_intcte += intcte_pagado
-                total_intmora += mora_pagada
-                total_rcdo_cta = capital_pagado + intcte_pagado + mora_pagada
-                recaudo.append((cuota.fecha, cuota.idcta, capital_pagado, intcte_pagado, datos_mora.get('dias'), mora_pagada, total_rcdo_cta))
+                mora_pagada = valor_pagado
+                valor_pagado -= valor_pagado
+            if valor_pagado >= intcte:
+                intcte_pagado = intcte
+                valor_pagado -= intcte
+            else:
+                intcte_pagado = valor_pagado
+                valor_pagado -= valor_pagado
+            if valor_pagado >= capital:
+                capital_pagado = capital
+                valor_pagado -= capital
+            else:
+                capital_pagado = valor_pagado
+                valor_pagado -= valor_pagado
+            total_cap += capital_pagado
+            total_intcte += intcte_pagado
+            total_intmora += mora_pagada
+            total_rcdo_cta = capital_pagado + intcte_pagado + mora_pagada
+            recaudo.append((cuota.fecha, cuota.idcta, capital_pagado, intcte_pagado, datos_mora.get('dias'), mora_pagada, total_rcdo_cta))
 
     totales_recaudo = (total_cap, total_intcte, total_intmora, total_cap + total_intcte + total_intmora)
     aplicado = total_cap + total_intcte + total_intmora
     exceso = int(valor_recibo) - int(aplicado)
-    verif_pago = True
-    alerts = []
 
-    if exceso > 0 and not abonocapital:
+    if exceso > 0:
         # Sobró plata tras aplicar a todas las cuotas con pendiente => credito liquidado.
         # Se permite guardar; al confirmar se registra SF (saldo a favor interno).
-        verif_pago = True
         alerts.append({
             'code': 'SALDO_FAVOR_PENDING',
             'message': (
@@ -1098,9 +1162,6 @@ def _validar_recaudo_context(request, proyecto, adj, titulares, saldos_cuotas, c
             ),
             'severity': 'warning',
         })
-    elif exceso > 0 and abonocapital:
-        # En validacion el exceso ya se muestra como linea ABONO; permitir continuar.
-        verif_pago = True
 
     context = {
         'form': form_nuevo_recibo(proyecto=proyecto, initial={
@@ -1118,6 +1179,7 @@ def _validar_recaudo_context(request, proyecto, adj, titulares, saldos_cuotas, c
         'forma_pago': forma_pago,
         'valor_recibo': f'{int(valor_recibo):,}',
         'abono_capital': abonocapital,
+        'abono_info': abono_info,
         'condonacion': condonacion,
         'procentaje_condonado': procentaje_condonado,
         'totales': totales_recaudo,
@@ -1238,6 +1300,7 @@ def _guardar_recaudo(
     # ABONO A CAPITAL: lo vencido primero, el resto a una cuota CO y el plan se recalcula.
     # Si algo falla no queda nada aplicado (ver andinasoft/abono_capital_service.py).
     if abonocapital:
+        opciones_abono = _opciones_abono(form_recibo.cleaned_data, numsolic)
         try:
             resultado_abono = aplicar_abono_capital(
                 proyecto=proyecto,
@@ -1248,6 +1311,7 @@ def _guardar_recaudo(
                 valor=valor_pagado,
                 cobro_mora=cobro_mora,
                 user=request.user,
+                **opciones_abono,
             )
         except AbonoCapitalError as e:
             errores_validacion = e.errores
@@ -1405,7 +1469,8 @@ def _guardar_recaudo(
         # Limpiar flag de revisión manual ya que el recibo fue procesado
         obj_rec_int.requiere_revision_manual = False
         obj_rec_int.motivo_revision = None
-        obj_rec_int.save(update_fields=[
+        campos_abono = _guardar_opciones_abono(obj_rec_int, opciones_abono) if abonocapital else []
+        obj_rec_int.save(update_fields=campos_abono + [
             'recibo_asociado',
             'usuario_confirma',
             'fecha_confirma',
@@ -1562,6 +1627,20 @@ def _normalize_api_receipt_payload(payload: dict) -> dict:
     elif 'abonocapital' in normalized:
         normalized['abonocapital'] = 'on' if str(normalized['abonocapital']).lower() in ('1', 'true', 'on') else ''
 
+    modalidad = str(normalized.get('abono_modalidad') or '').strip().lower()
+    if modalidad and modalidad not in MODALIDADES:
+        raise ValueError(f'abono_modalidad debe ser uno de: {", ".join(MODALIDADES)}.')
+    normalized['abono_modalidad'] = modalidad
+    alcance = str(normalized.get('abono_alcance') or '').strip().lower()
+    if alcance and alcance not in ALCANCES:
+        raise ValueError(f'abono_alcance debe ser uno de: {", ".join(ALCANCES)}.')
+    normalized['abono_alcance'] = alcance
+    cuota_mes = normalized.get('pagar_cuota_mes')
+    if cuota_mes is None or cuota_mes == '':
+        normalized['pagar_cuota_mes'] = ''
+    else:
+        normalized['pagar_cuota_mes'] = 'si' if _parse_bool(cuota_mes) else 'no'
+
     cond_value = normalized.get('condonacion_mora')
     if cond_value is not None:
         cond_truthy = str(cond_value).lower() in ('1', 'true', 'si', 'on')
@@ -1605,6 +1684,26 @@ def _serialize_recaudo_detalle(detalle):
             'total_aplicado': int(row[6]),
         })
     return serialized
+
+
+def _serialize_abono(info):
+    if not info:
+        return None
+
+    def valor(dato):
+        if isinstance(dato, (datetime.datetime, datetime.date)):
+            return dato.strftime('%Y-%m-%d')
+        return int(dato) if isinstance(dato, Decimal) else dato
+
+    return {
+        'modalidad': info['modalidad'],
+        'alcance': info['alcance'],
+        'extraordinarias': info['extraordinarias'],
+        'pagar_cuota_mes': info['pagar_cuota_mes'],
+        'abono': valor(info['abono']),
+        'cuotas_mes': [{k: valor(d) for k, d in c.items()} for c in info['cuotas_mes']],
+        'opciones': {m: {k: valor(d) for k, d in o.items()} for m, o in info['opciones'].items()},
+    }
 
 
 def _serialize_totales(totales):
@@ -1759,6 +1858,7 @@ def api_validate_recaudo(request):
         'totales': _serialize_totales(context.get('totales')),
         'valor_recibo': context.get('valor_recibo'),
         'abono_capital': context.get('abono_capital'),
+        'abono_detalle': _serialize_abono(context.get('abono_info')),
         'condonacion': context.get('condonacion'),
         'procentaje_condonado': context.get('procentaje_condonado'),
     }
@@ -2667,6 +2767,11 @@ def detalle_adjudicacion(request,proyecto,adj):
                 abonos = set(request.POST.getlist('abonos[]'))
                 if not abonos.issubset(set(recibos)):
                     return JsonResponse({'status':400,'message':'La selección de abonos a capital no es válida.'},status=400)
+                # De esos: los que reducen la cuota (no el tiempo), los que bajan solo las
+                # mensuales (no todo en proporción) y los que pagan la cuota del mes.
+                abonos_cuota = set(request.POST.getlist('abonos_cuota[]'))
+                abonos_mensuales = set(request.POST.getlist('abonos_mensuales[]'))
+                abonos_mes = set(request.POST.getlist('abonos_mes[]'))
 
                 def _registrar_timeline():
                     if timeline_msgs:
@@ -2696,6 +2801,11 @@ def detalle_adjudicacion(request,proyecto,adj):
                     if len(saldo_cuotas) == 0:
                         return _error(f'No hay saldos pendientes para aplicar el recibo {num}.')
                     if num in abonos:
+                        opciones_abono = {
+                            'modalidad': REDUCIR_CUOTA if num in abonos_cuota else REDUCIR_TIEMPO,
+                            'alcance': ALCANCE_MENSUALES if num in abonos_mensuales else ALCANCE_TODAS,
+                            'pagar_cuota_mes': num in abonos_mes,
+                        }
                         try:
                             resultado_abono = aplicar_abono_capital(
                                 proyecto=proyecto,
@@ -2706,6 +2816,7 @@ def detalle_adjudicacion(request,proyecto,adj):
                                 valor=rec_obj.valor,
                                 cobro_mora=0,
                                 user=request.user,
+                                **opciones_abono,
                             )
                         except AbonoCapitalError as e:
                             detalle = ' '.join(err['message'] for err in e.errores)
@@ -2746,7 +2857,10 @@ def detalle_adjudicacion(request,proyecto,adj):
                     if solicitud:
                         solicitud.usuario_confirma = request.user
                         solicitud.fecha_confirma = datetime.date.today()
-                        solicitud.save(update_fields=['usuario_confirma','fecha_confirma'])
+                        campos = ['usuario_confirma','fecha_confirma']
+                        if num in abonos:
+                            campos += _guardar_opciones_abono(solicitud, opciones_abono)
+                        solicitud.save(update_fields=campos)
                     timeline_msgs.append(f'{num} (abono a capital)' if num in abonos else num)
 
                 _registrar_timeline()
@@ -3110,12 +3224,14 @@ def detalle_adjudicacion(request,proyecto,adj):
         numeros_recibos = [rec.numrecibo for rec in recibos_detallados if rec.numrecibo]
         soportes_map = {}
         abono_map = {}
+        opciones_abono_map = {}
         condonacion_map = {}
         if numeros_recibos:
             qs_soportes = recibos_internos.objects.using('default').filter(
                 proyecto=proyecto_obj,
                 recibo_asociado__in=numeros_recibos
-            ).values('recibo_asociado','soporte','abono_capital','condonacion')
+            ).values('recibo_asociado','soporte','abono_capital','condonacion',
+                     'abono_modalidad','abono_paga_cuota_mes','abono_alcance')
             for row in qs_soportes:
                 num = row.get('recibo_asociado')
                 if not num:
@@ -3125,6 +3241,8 @@ def detalle_adjudicacion(request,proyecto,adj):
                     if soporte_url:
                         soportes_map[num] = soporte_url
                 abono_map[num] = row.get('abono_capital')
+                opciones_abono_map[num] = (
+                    row.get('abono_modalidad'), row.get('abono_paga_cuota_mes'), row.get('abono_alcance'))
                 condonacion_map[num] = row.get('condonacion')
         tiene_recaudos_pendientes = False
         for rec in recibos_detallados:
@@ -3133,6 +3251,10 @@ def detalle_adjudicacion(request,proyecto,adj):
             # En el modal de reaplicar se propone como abono si la solicitud lo marcó
             # o si el recibo se registró originalmente como abono.
             rec.sugerir_abono = bool(rec.abono_capital) or rec.operacion == 'Abono Capital'
+            modalidad, paga_mes, alcance = opciones_abono_map.get(rec.numrecibo, (None, None, None))
+            rec.abono_reduce_cuota = modalidad == REDUCIR_CUOTA
+            rec.abono_solo_mensuales = alcance == ALCANCE_MENSUALES
+            rec.abono_paga_cuota_mes = bool(paga_mes)
             rec.condonacion_flag = condonacion_map.get(rec.numrecibo)
             if not rec.aplicado:
                 tiene_recaudos_pendientes = True
@@ -3431,6 +3553,7 @@ def detalle_adjudicacion(request,proyecto,adj):
             'pagado':pagado,
             'recaudos':recibos_detallados,
             'recaudos_pendientes':recaudos_pendientes,
+            'abono_extraordinarias':bool(recaudos_pendientes) and saldo_cuotas.filter(tipocta='CE',saldocapital__gt=0).exists(),
             'detalle_recaudos':detalle_recaudos,
             'saldos_cuotas':saldos_por_cuotas,
             'total_recaudo':total_recaudo,

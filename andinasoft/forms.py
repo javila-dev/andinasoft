@@ -766,6 +766,10 @@ class form_nuevo_recibo(forms.Form):
     concepto.widget.attrs.update(id='concepto')
     abonocapital=forms.BooleanField(required=False,label='Abono a Capital')
     abonocapital.widget.attrs.update(id='abonocapital')
+    # Solo aplican al abono a capital; vacíos = lo que diga la solicitud.
+    abono_modalidad=forms.ChoiceField(required=False,choices=(('tiempo','Reducir el tiempo'),('cuota','Reducir la cuota')))
+    abono_alcance=forms.ChoiceField(required=False,choices=(('todas','Todo en proporción'),('mensuales','Solo las mensuales')))
+    pagar_cuota_mes=forms.ChoiceField(required=False,choices=(('no','No'),('si','Sí')))
     fecha=forms.DateField(label='Fecha registro',widget=DatePicker(
             options={
                 'useCurrent': True,

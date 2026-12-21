@@ -1233,6 +1233,14 @@
     });
     var soporte = el('input', { class: 'input input--file', type: 'file', name: 'soporte', accept: 'application/pdf,.pdf', required: true });
     var abono = el('input', { type: 'checkbox', name: 'abono_capital' });
+    var modalidad = el('select', { class: 'input', name: 'abono_modalidad' }, [
+      el('option', { value: 'tiempo', text: 'El tiempo: misma cuota, termina antes' }),
+      el('option', { value: 'cuota', text: 'La cuota: paga menos, mismo tiempo' }),
+    ]);
+    var campoModalidad = el('label', { class: 'field', hidden: true }, [
+      el('span', { class: 'field__label', text: '¿Qué se reduce con el abono?' }), modalidad,
+    ]);
+    abono.addEventListener('change', function () { campoModalidad.hidden = !abono.checked; });
     var condona = el('input', { type: 'checkbox', name: 'condona_mora' });
     var mensaje = el('p', { class: 'form__msg', role: 'status', hidden: true });
     var confirmar = el('button', { type: 'button', class: 'btn btn--ghost btn--sm', hidden: true }, 'No es duplicado, crear');
@@ -1253,7 +1261,10 @@
       datos.append('fecha_pago', fecha.value);
       datos.append('valor', monto);
       datos.append('soporte', soporte.files[0]);
-      if (abono.checked) datos.append('abono_capital', '1');
+      if (abono.checked) {
+        datos.append('abono_capital', '1');
+        datos.append('abono_modalidad', modalidad.value);
+      }
       if (condona.checked) datos.append('condona_mora', '1');
       if (confirmado) datos.append('confirmar_duplicado', '1');
       guardar.disabled = confirmar.disabled = true;
@@ -1292,6 +1303,7 @@
         el('label', { class: 'check' }, [abono, el('span', { text: 'Abono a capital' })]),
         el('label', { class: 'check' }, [condona, el('span', { text: 'Condonar la mora' })]),
       ]),
+      campoModalidad,
       mensaje,
       el('div', { class: 'form__actions' }, [cancelar, confirmar, guardar]),
     ]));

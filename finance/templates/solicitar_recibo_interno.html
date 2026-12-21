@@ -217,10 +217,18 @@
             $clienteSelect.val('').trigger('change');
         };
 
+        // Solo se pregunta qué reducir cuando es abono a capital
+        const mostrarModalidadAbono = () => {
+            $('#bloque-abono-modalidad').toggle($('#id_abono_capital').is(':checked'));
+        };
+        $('#id_abono_capital').on('change', mostrarModalidadAbono);
+        mostrarModalidadAbono();
+
         const resetSolicitudForm = () => {
             if ($modalForm.length){
                 $modalForm[0].reset();
             }
+            mostrarModalidadAbono();
             resetClientesSelect();
             $('#id_solicitud_id').val('');
             $('#id_soporte').prop('required', true).val('').trigger('change');
@@ -290,6 +298,8 @@
             $('#id_fecha_pago').val(line.fecha_pago);
             $('#id_valor').val(formatMoneyValue(line.valor));
             $('#id_abono_capital').prop('checked', !!line.abono_capital);
+            $('#id_abono_modalidad').val(line.abono_modalidad || 'tiempo');
+            mostrarModalidadAbono();
             $('#id_condona_mora').prop('checked', !!line.condonacion);
             $('#id_not_duplicated').prop('checked', false);
             $('#id_soporte').prop('required', false).val('').trigger('change');

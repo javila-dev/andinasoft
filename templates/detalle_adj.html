@@ -488,7 +488,7 @@
             Selecciona los recibos en orden cronológico (del más antiguo al más reciente). Al reaplicarlos no se cobrará ningún interés de mora.
           </div>
           <p class="small text-muted mb-2">
-            Marca <strong>Abono a capital</strong> en los recibos que lo sean: se paga lo vencido a la fecha del pago, el resto se abona a capital y el plan se recalcula con la misma cuota y menos plazo.
+            Marca <strong>Abono a capital</strong> en los recibos que lo sean: se paga lo vencido a la fecha del pago, el resto se abona a capital y el plan se recalcula reduciendo el tiempo o la cuota, según escojas.
           </p>
           <div class="table-responsive" style="max-height: 350px;">
             <table class="table table-sm table-hover mb-0" id="tablaReaplicarRecaudos">
@@ -516,6 +516,22 @@
                   <td>{{recaudo.usuario}}</td>
                   <td class="text-center">
                     <input type="checkbox" class="form-check-input position-static js-reapply-abono" aria-label="Aplicar recibo {{recaudo.numrecibo}} como abono a capital">
+                    <div class="js-reapply-opciones mt-1 text-left" style="display:none;">
+                      <select class="form-control form-control-sm js-reapply-modalidad" aria-label="Qué reduce el abono del recibo {{recaudo.numrecibo}}">
+                        <option value="tiempo">Reducir el tiempo</option>
+                        <option value="cuota" {% if recaudo.abono_reduce_cuota %}selected{% endif %}>Reducir la cuota</option>
+                      </select>
+                      {% if abono_extraordinarias %}
+                      <select class="form-control form-control-sm mt-1 js-reapply-alcance" aria-label="A qué cuotas va el abono del recibo {{recaudo.numrecibo}}">
+                        <option value="todas">Mensuales y extraordinarias, en proporción</option>
+                        <option value="mensuales" {% if recaudo.abono_solo_mensuales %}selected{% endif %}>Solo a las mensuales</option>
+                      </select>
+                      {% endif %}
+                      <label class="small mb-0 mt-1">
+                        <input type="checkbox" class="js-reapply-mes" {% if recaudo.abono_paga_cuota_mes %}checked{% endif %}>
+                        Pagar la cuota del mes sin vencer
+                      </label>
+                    </div>
                   </td>
                 </tr>
                 {% empty %}
@@ -854,7 +870,7 @@
       reapplyState.selectedCount = 0;
       getReapplyRows().each(function(){
         $(this).find('.js-reapply-checkbox').prop('checked', false);
-        $(this).find('.js-reapply-abono').prop('checked', $(this).data('sugerirAbono') === true);
+        $(this).find('.js-reapply-abono').prop('checked', $(this).data('sugerirAbono') === true).trigger('change');
       });
       $btnConfirmReapply.prop('disabled', getReapplyRows().length === 0);
     };
@@ -865,6 +881,10 @@
 
     $modalReapply.on('hidden.bs.modal', function(){
       resetReapplyModal();
+    });
+
+    $tableReapplyBody.on('change','.js-reapply-abono', function(){
+      $(this).closest('td').find('.js-reapply-opciones').toggle($(this).is(':checked'));
     });
 
     $tableReapplyBody.on('change','.js-reapply-checkbox', function(){
@@ -899,6 +919,12 @@
       const abonos = rows
         .filter(row => $(row).find('.js-reapply-abono').is(':checked'))
         .map(row => String($(row).data('recibo')));
+      const abonosCon = selector => rows
+        .filter(row => $(row).find('.js-reapply-abono').is(':checked') && $(row).find(selector).length)
+        .map(row => String($(row).data('recibo')));
+      const abonosCuota = abonosCon('.js-reapply-modalidad option[value="cuota"]:checked');
+      const abonosMensuales = abonosCon('.js-reapply-alcance option[value="mensuales"]:checked');
+      const abonosMes = abonosCon('.js-reapply-mes:checked');
       const $btn = $(this);
       if (abonos.length){
         const confirmed = confirm(
@@ -917,7 +943,10 @@
           'csrfmiddlewaretoken': getCookie('csrftoken'),
           'todo':'reaplicar_recaudos',
           'recibos[]':recibos,
-          'abonos[]':abonos
+          'abonos[]':abonos,
+          'abonos_cuota[]':abonosCuota,
+          'abonos_mensuales[]':abonosMensuales,
+          'abonos_mes[]':abonosMes
         },
         success: function(response){
           alert(response.message || 'Los recaudos fueron reaplicados correctamente.');

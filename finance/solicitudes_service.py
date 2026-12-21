@@ -26,8 +26,8 @@ def _nombre_seguro(nombre):
 
 
 def crear_solicitud(*, proyecto, adj, fecha_pago, valor, soporte, usuario,
-                    abono_capital=False, condona_mora=False, confirmar_duplicado=False):
-    from finance.views import _get_file_hash, _is_pdf
+                    abono_capital=False, condona_mora=False, confirmar_duplicado=False, abono_modalidad=None):
+    from finance.views import _get_file_hash, _is_pdf, _modalidad_abono
 
     proyecto_obj = proyectos.objects.filter(pk=proyecto).first()
     if not proyecto_obj:
@@ -68,4 +68,5 @@ def crear_solicitud(*, proyecto, adj, fecha_pago, valor, soporte, usuario,
         return recibos_internos.objects.create(
             proyecto=proyecto_obj, fecha_pago=fecha, valor=valor, soporte=soporte, soporte_hash=soporte_hash,
             usuario_solicita=usuario, condonacion=bool(condona_mora), abono_capital=bool(abono_capital), cliente=adj,
+            abono_modalidad=_modalidad_abono(abono_capital, abono_modalidad),
         )

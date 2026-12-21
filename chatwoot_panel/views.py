@@ -496,6 +496,7 @@ def _crear_solicitud_recibo(request, proyecto, adj):
             fecha_pago=request.POST.get('fecha_pago'), valor=request.POST.get('valor'),
             soporte=request.FILES.get('soporte'),
             abono_capital=request.POST.get('abono_capital') == '1',
+            abono_modalidad=request.POST.get('abono_modalidad'),
             condona_mora=request.POST.get('condona_mora') == '1',
             confirmar_duplicado=request.POST.get('confirmar_duplicado') == '1',
         )

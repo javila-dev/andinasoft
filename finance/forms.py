@@ -20,6 +20,11 @@ class form_recibo_int(forms.Form):
     )
     valor= forms.CharField(max_length=255)
     abono_capital = forms.BooleanField(required=False, label='¿Es abono a capital?')
+    abono_modalidad = forms.ChoiceField(
+        required=False, label='¿Qué se reduce con el abono?',
+        choices=(('tiempo', 'El tiempo: misma cuota, termina antes'),
+                 ('cuota', 'La cuota: paga menos, mismo tiempo')),
+    )
     condona_mora = forms.BooleanField(required=False, label='¿Se condonará la mora?')
     not_duplicated = forms.BooleanField(required=False, label='No es duplicado')
     soporte = forms.FileField(required=False, validators=[FileExtensionValidator(allowed_extensions=['pdf'],
@@ -45,6 +50,10 @@ class form_recibo_int(forms.Form):
                 Column(Field('condona_mora')),
                 Column(Field('not_duplicated')),
                 css_class='mb-3',
+            ),
+            Row(
+                Column(Field('abono_modalidad')),
+                css_class='mb-3', css_id='bloque-abono-modalidad',
             ),
             Row(
                customfields.filepicker('soporte'),

@@ -18,6 +18,14 @@ class recibos_internos(models.Model):
     cliente = models.CharField(max_length=255,null=True,blank=True)
     condonacion = models.FloatField(default=0)
     abono_capital = models.BooleanField(null=True,blank=True)
+    abono_modalidad = models.CharField(max_length=10, null=True, blank=True,
+                                       choices=(('tiempo','Reducir el tiempo'),('cuota','Reducir la cuota')),
+                                       help_text='Qué baja con el abono a capital')
+    abono_alcance = models.CharField(max_length=10, null=True, blank=True,
+                                     choices=(('todas','Todo en proporción'),('mensuales','Solo las mensuales')),
+                                     help_text='En planes con extraordinarias, a qué cuotas fue el abono; se llena al crear el recibo')
+    abono_paga_cuota_mes = models.BooleanField(null=True, blank=True,
+                                               help_text='Si el abono pagó antes la cuota del mes sin vencer; se llena al crear el recibo')
     usuario_solicita = models.ForeignKey(User,on_delete=models.PROTECT,
                                          related_name='usuario_solicita')
     usuario_confirma = models.ForeignKey(User,on_delete=models.PROTECT,
