@@ -228,6 +228,77 @@ class HitoEscrituraTests(SimpleTestCase):
         self.assertIn('Escritura sin fecha -> 2027-02-01', texto)
         self.assertLessEqual(len(texto), 255)
 
+    def _corregir(self, cadena, fn, *args, **kwargs):
+        """Corre una correccion sin BD; devuelve (promesa, texto del historial)."""
+        import datetime
+        from andinasoft import promesas_service as ps
+        promesa = SimpleNamespace(
+            fechapromesa=datetime.date(2024, 1, 15), fechaentrega=datetime.date(2027, 1, 1),
+            fechaescritura=datetime.date(2027, 3, 1), entregado=True, save=MagicMock(),
+        )
+        with patch.object(ps, 'Promesas') as mp, patch.object(ps, 'timeline') as mt, \
+                patch.object(ps, 'transaction'), patch.object(ps, '_cadena_otrosi', return_value=cadena):
+            mp.objects.using.return_value.filter.return_value.first.return_value = promesa
+            getattr(ps, fn)('Oasis', 'ADJ-1', *args, **kwargs)
+            texto = mt.objects.using.return_value.create.call_args[1]['accion']
+        return promesa, texto
+
+    def _otrosi(self, pk, anterior, nueva):
+        import datetime
+        return SimpleNamespace(
+            pk=pk, tipo='entrega', save=MagicMock(),
+            fecha_promesa_anterior=None, fecha_promesa_nueva=None,
+            fecha_escritura_anterior=None, fecha_escritura_nueva=None,
+            fecha_entrega_anterior=datetime.date.fromisoformat(anterior),
+            fecha_entrega_nueva=datetime.date.fromisoformat(nueva),
+        )
+
+    def test_corregir_pactada_sin_otrosi(self):
+        promesa, texto = self._corregir(
+            [], 'corregir_fechas_pactadas', '2024-01-15', '2027-01-10', '2027-03-01', 'ana', motivo='x' * 300)
+        self.assertEqual(promesa.fechaentrega.isoformat(), '2027-01-10')
+        self.assertTrue(promesa.entregado)
+        self.assertIn('Entrega 2027-01-01 -> 2027-01-10', texto)
+        self.assertNotIn('Escritura', texto)
+        self.assertLessEqual(len(texto), 255)
+
+    def test_corregir_pactada_con_otrosi_no_toca_la_vigente(self):
+        o = self._otrosi(1, '2026-01-01', '2027-01-01')
+        promesa, _ = self._corregir(
+            [o], 'corregir_fechas_pactadas', '2024-01-15', '2026-01-10', '2027-03-01', 'ana', motivo='error')
+        self.assertEqual(o.fecha_entrega_anterior.isoformat(), '2026-01-10')
+        self.assertEqual(promesa.fechaentrega.isoformat(), '2027-01-01')
+        promesa.save.assert_not_called()
+
+    def test_corregir_ultimo_otrosi_cambia_la_vigente(self):
+        o = self._otrosi(1, '2026-01-01', '2027-01-01')
+        promesa, _ = self._corregir(
+            [o], 'corregir_otrosi', '1', 'ana', fecha_entrega='2027-02-01', motivo='error')
+        self.assertEqual(o.fecha_entrega_nueva.isoformat(), '2027-02-01')
+        self.assertEqual(promesa.fechaentrega.isoformat(), '2027-02-01')
+        self.assertTrue(promesa.entregado)
+
+    def test_corregir_otrosi_intermedio_ajusta_el_siguiente(self):
+        a = self._otrosi(1, '2025-01-01', '2026-01-01')
+        b = self._otrosi(2, '2026-01-01', '2027-01-01')
+        promesa, _ = self._corregir(
+            [a, b], 'corregir_otrosi', '1', 'ana', fecha_entrega='2026-02-01', motivo='error')
+        self.assertEqual(b.fecha_entrega_anterior.isoformat(), '2026-02-01')
+        self.assertEqual(promesa.fechaentrega.isoformat(), '2027-01-01')
+        promesa.save.assert_not_called()
+
+    def test_correccion_exige_motivo_cambio_y_otrosi_del_negocio(self):
+        o = self._otrosi(1, '2026-01-01', '2027-01-01')
+        for pk, kwargs in (
+            ('1', {'fecha_entrega': '2027-02-01'}),
+            ('1', {'fecha_entrega': '2027-01-01', 'motivo': 'x'}),
+            ('1', {'fecha_entrega': '', 'motivo': 'x'}),
+            ('9', {'fecha_entrega': '2027-02-01', 'motivo': 'x'}),
+        ):
+            with self.assertRaises(ValueError):
+                self._corregir([o], 'corregir_otrosi', pk, 'ana', **kwargs)
+        o.save.assert_not_called()
+
     def test_entrega_bloqueada_sin_pactada(self):
         from andinasoft.promesas_service import entrega_ui
         ui = entrega_ui(None, False)

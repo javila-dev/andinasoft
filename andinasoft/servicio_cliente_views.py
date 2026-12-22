@@ -25,6 +25,8 @@ from andinasoft.pqrs_service import (
 from andinasoft.promesas_service import (
     PASO_LABEL,
     cargar_factura_notaria,
+    corregir_fechas_pactadas,
+    corregir_otrosi,
     marcar_entrega,
     marcar_hito_escritura,
     nombre_documento_paso,
@@ -352,6 +354,25 @@ def actualizar_promesa_view(request, proyecto, adj):
                 observaciones=request.POST.get('observaciones') or '',
             )
             messages.success(request, 'Novacion registrada.')
+        elif accion == 'corregir_fechas':
+            corregir_fechas_pactadas(
+                proyecto, adj,
+                request.POST.get('fecha_promesa'),
+                request.POST.get('fecha_entrega'),
+                request.POST.get('fecha_escritura'),
+                request.user,
+                motivo=request.POST.get('motivo') or '',
+            )
+            messages.success(request, 'Fechas pactadas corregidas.')
+        elif accion == 'corregir_otrosi':
+            corregir_otrosi(
+                proyecto, adj, request.POST.get('otrosi_id'), request.user,
+                fecha_promesa=request.POST.get('fecha_promesa'),
+                fecha_entrega=request.POST.get('fecha_entrega'),
+                fecha_escritura=request.POST.get('fecha_escritura'),
+                motivo=request.POST.get('motivo') or '',
+            )
+            messages.success(request, 'Fechas corregidas.')
         else:
             raise ValueError('Accion no reconocida.')
     except ValueError as exc:

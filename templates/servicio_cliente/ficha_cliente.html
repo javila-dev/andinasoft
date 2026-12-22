@@ -149,7 +149,8 @@
       {% if promesa and puede_gestionar_promesa and not promesa.puede_editar_fechas %}
       <div class="mb-3">
         <button type="button" class="btn btn-sm btn-outline-primary mr-2" data-toggle="modal" data-target="#modalOtrosiFicha">Registrar otrosí</button>
-        <button type="button" class="btn btn-sm btn-outline-primary" data-toggle="modal" data-target="#modalNovacionFicha">Registrar novación</button>
+        <button type="button" class="btn btn-sm btn-outline-primary mr-2" data-toggle="modal" data-target="#modalNovacionFicha">Registrar novación</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-toggle="modal" data-target="#modalCorregirFechas">Corregir fechas pactadas</button>
       </div>
       {% endif %}
       {% if promesa %}
@@ -219,6 +220,7 @@
                   <th>Entrega</th>
                   <th>Escritura</th>
                   <th>Usuario</th>
+                  {% if puede_gestionar_promesa %}<th></th>{% endif %}
                 </tr>
               </thead>
               <tbody>
@@ -230,6 +232,7 @@
                   <td>{% if h.fecha_entrega_nueva %}{{ h.fecha_entrega_anterior|date:'Y-m-d'|default:'—' }} → {{ h.fecha_entrega_nueva|date:'Y-m-d' }}{% else %}—{% endif %}</td>
                   <td>{% if h.fecha_escritura_nueva %}{{ h.fecha_escritura_anterior|date:'Y-m-d'|default:'—' }} → {{ h.fecha_escritura_nueva|date:'Y-m-d' }}{% else %}—{% endif %}</td>
                   <td>{{ h.usuario }}</td>
+                  {% if puede_gestionar_promesa %}<td class="text-right"><button type="button" class="btn btn-sm btn-outline-secondary py-0" data-toggle="modal" data-target="#modalCorregirOtrosi{{ h.id }}">Corregir</button></td>{% endif %}
                 </tr>
                 {% endfor %}
               </tbody>
@@ -320,7 +323,7 @@
           <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
         </div>
         <div class="modal-body">
-          <p class="small text-muted">Se registran una sola vez. Después, los cambios van por otrosí o novación.</p>
+          <p class="small text-muted">Después, los cambios que firme el cliente van por otrosí o novación. Si una fecha queda mal digitada, se puede corregir.</p>
           <label class="small mb-1">Fecha promesa</label>
           <input type="date" name="fecha_promesa" class="form-control form-control-sm mb-2" value="{% if promesa.fechapromesa %}{{ promesa.fechapromesa|date:'Y-m-d' }}{% endif %}" required>
           <label class="small mb-1">Fecha entrega</label>
@@ -516,7 +519,97 @@
     </div>
   </div>
 </div>
+<div class="modal fade" id="modalCorregirFechas" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <form method="post" action="/servicio_cliente/promesa/{{ proyecto }}/{{ adj }}">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <input type="hidden" name="accion" value="corregir_fechas">
+        <div class="modal-header">
+          <h5 class="modal-title">Corregir fechas pactadas</h5>
+          <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted">Para arreglar una fecha mal digitada. Si el cliente firmó un cambio de fecha, registre un otrosí.</p>
+          {% if otrosi_historial %}<p class="small text-muted">Son las fechas de la promesa original. Las que cambiaron después se corrigen en la fila de su otrosí.</p>{% endif %}
+          <div class="form-row">
+            <div class="col-md-4 mb-2">
+              <label class="small mb-1">Fecha promesa</label>
+              <input type="date" name="fecha_promesa" class="form-control form-control-sm" value="{{ fechas_originales.fecha_promesa|date:'Y-m-d' }}"{% if fechas_originales.fecha_promesa %} required{% endif %}>
+            </div>
+            <div class="col-md-4 mb-2">
+              <label class="small mb-1">Fecha entrega</label>
+              <input type="date" name="fecha_entrega" class="form-control form-control-sm" value="{{ fechas_originales.fecha_entrega|date:'Y-m-d' }}"{% if fechas_originales.fecha_entrega %} required{% endif %}>
+            </div>
+            <div class="col-md-4 mb-2">
+              <label class="small mb-1">Fecha escritura</label>
+              <input type="date" name="fecha_escritura" class="form-control form-control-sm" value="{{ fechas_originales.fecha_escritura|date:'Y-m-d' }}"{% if fechas_originales.fecha_escritura %} required{% endif %}>
+            </div>
+            <div class="col-12">
+              <label class="small mb-1">Motivo de la corrección</label>
+              <input type="text" name="motivo" class="form-control form-control-sm" maxlength="100" required>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">Cancelar</button>
+          <button class="btn btn-sm btn-primary">Guardar corrección</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 {% endif %}
+{% for h in otrosi_historial %}
+<div class="modal fade" id="modalCorregirOtrosi{{ h.id }}" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <form method="post" action="/servicio_cliente/promesa/{{ proyecto }}/{{ adj }}">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <input type="hidden" name="accion" value="corregir_otrosi">
+        <input type="hidden" name="otrosi_id" value="{{ h.id }}">
+        <div class="modal-header">
+          <h5 class="modal-title">Corregir {% if h.tipo == 'novacion' %}novación{% else %}otrosí{% endif %}</h5>
+          <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted">Para arreglar una fecha mal digitada. El PDF y el tipo no cambian.</p>
+          <div class="form-row">
+            {% if h.fecha_promesa_nueva %}
+            <div class="col-md-4 mb-2">
+              <label class="small mb-1">Fecha promesa</label>
+              <input type="date" name="fecha_promesa" class="form-control form-control-sm" value="{{ h.fecha_promesa_nueva|date:'Y-m-d' }}" required>
+            </div>
+            {% endif %}
+            {% if h.fecha_entrega_nueva %}
+            <div class="col-md-4 mb-2">
+              <label class="small mb-1">Fecha entrega</label>
+              <input type="date" name="fecha_entrega" class="form-control form-control-sm" value="{{ h.fecha_entrega_nueva|date:'Y-m-d' }}" required>
+            </div>
+            {% endif %}
+            {% if h.fecha_escritura_nueva %}
+            <div class="col-md-4 mb-2">
+              <label class="small mb-1">Fecha escritura</label>
+              <input type="date" name="fecha_escritura" class="form-control form-control-sm" value="{{ h.fecha_escritura_nueva|date:'Y-m-d' }}" required>
+            </div>
+            {% endif %}
+            <div class="col-12">
+              <label class="small mb-1">Motivo de la corrección</label>
+              <input type="text" name="motivo" class="form-control form-control-sm" maxlength="100" required>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">Cancelar</button>
+          <button class="btn btn-sm btn-primary">Guardar corrección</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endfor %}
 {% endif %}
 <script>
 (function(){

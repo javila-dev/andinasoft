@@ -16,6 +16,7 @@ from andinasoft.promesas_service import (
     PASO_LABEL,
     build_promesa_rows,
     documentos_contrato,
+    fechas_pactadas_originales,
     listar_otrosi,
     paso_index,
 )
@@ -243,6 +244,7 @@ def ficha_cliente(cliente_id, user, *, proyecto=None, adj=None):
         'pqrs': pqrs,
         'promesa': promesa,
         'otrosi_historial': otrosi_historial,
+        'fechas_originales': fechas_pactadas_originales(promesa, otrosi_historial) if promesa else None,
         'documentos_promesa': documentos_promesa,
         'puede_gestionar_promesa': bool(
             user and (user.is_superuser or user.has_perm('andinasoft.change_promesas'))

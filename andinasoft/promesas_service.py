@@ -6,6 +6,9 @@ La fuente de verdad de la lista son las adjudicaciones activas
 operativos; si falta, se crea al primer cambio (ensure_promesa).
 """
 import datetime
+
+from django.db import transaction
+
 from andinasoft.models import PromesaCumplimiento, PromesaHito, PromesaOtrosi, clientes
 from andinasoft.shared_models import Adjudicacion, Promesas, timeline, ventas_nuevas
 
@@ -936,6 +939,170 @@ def registrar_novacion(
         ),
     )
     return promesa
+
+
+CAMPOS_FECHA_PACTADA = (
+    # (campo en promesas, sufijo en PromesaOtrosi, etiqueta)
+    ('fechapromesa', 'fecha_promesa', 'Promesa'),
+    ('fechaentrega', 'fecha_entrega', 'Entrega'),
+    ('fechaescritura', 'fecha_escritura', 'Escritura'),
+)
+
+
+def _cadena_otrosi(proyecto, adj):
+    """Otrosi y novaciones del negocio, del mas antiguo al mas reciente."""
+    return list(
+        PromesaOtrosi.objects.filter(proyecto_id=proyecto, adj=adj).order_by('fecha_registro', 'pk')
+    )
+
+
+def fechas_pactadas_originales(promesa_row, otrosi_historial):
+    """Fechas firmadas al inicio: lo que habia antes del primer otrosi que cambio cada una.
+
+    `otrosi_historial` viene de listar_otrosi (mas reciente primero).
+    """
+    out = {}
+    for campo, sufijo, _label in CAMPOS_FECHA_PACTADA:
+        fecha = promesa_row.get(campo)
+        for item in otrosi_historial:
+            if item.get(sufijo + '_nueva'):
+                fecha = item.get(sufijo + '_anterior')
+        out[sufijo] = fecha
+    return out
+
+
+def _leer_correccion(valor, anterior, label):
+    """Fecha corregida, o None si no cambia. No deja borrar una fecha que ya existe."""
+    texto = str(valor or '').strip()
+    if not texto:
+        if anterior:
+            raise ValueError('Indique la fecha de %s.' % label.lower())
+        return None
+    fecha = _as_date(texto)
+    if not fecha:
+        raise ValueError('La fecha de %s no es valida.' % label.lower())
+    return None if fecha == _as_date(anterior) else fecha
+
+
+def _validar_motivo(motivo):
+    motivo = (motivo or '').strip()
+    if not motivo:
+        raise ValueError('Indique el motivo de la correccion.')
+    return motivo
+
+
+def _guardar_correccion(proyecto, adj, usuario, titulo, cambios, motivo, promesa, otrosi):
+    """Guarda juntos los otrosi y la promesa, y deja el rastro en el historial.
+
+    `promesas` puede ser MyISAM y no revertirse: va de ultima, asi que si falla
+    se deshacen los otrosi.
+    """
+    with transaction.atomic():
+        for item in otrosi:
+            item.save()
+        if promesa is not None:
+            promesa.save()
+    detalle = '. '.join(
+        '%s %s -> %s' % (label, _iso_fecha(antes), _iso_fecha(despues))
+        for label, antes, despues in cambios
+    )
+    timeline.objects.using(proyecto).create(
+        adj=adj, fecha=datetime.date.today(), usuario=usuario,
+        accion=('%s: %s. Motivo: %s' % (titulo, detalle, motivo))[:255],
+    )
+
+
+def corregir_fechas_pactadas(
+    proyecto, adj, fecha_promesa, fecha_entrega, fecha_escritura, usuario, *, motivo='',
+):
+    """Corrige una fecha pactada mal digitada (no es una prorroga: esa va por otrosi).
+
+    Si un otrosi ya cambio esa fecha, se corrige la original en el historial y la
+    vigente queda igual. No toca el estado de entrega ni de escritura.
+    """
+    motivo = _validar_motivo(motivo)
+    valores = {
+        'fecha_promesa': fecha_promesa,
+        'fecha_entrega': fecha_entrega,
+        'fecha_escritura': fecha_escritura,
+    }
+    promesa = Promesas.objects.using(proyecto).filter(idadjudicacion=adj).first()
+    if promesa is None or not (promesa.fechaentrega or promesa.fechaescritura):
+        raise ValueError('Registre primero las fechas pactadas.')
+    cadena = _cadena_otrosi(proyecto, adj)
+    cambios, tocados, toca_promesa = [], [], False
+    for campo, sufijo, label in CAMPOS_FECHA_PACTADA:
+        primero = next((o for o in cadena if getattr(o, sufijo + '_nueva')), None)
+        destino, attr = (primero, sufijo + '_anterior') if primero else (promesa, campo)
+        antes = getattr(destino, attr)
+        fecha = _leer_correccion(valores[sufijo], antes, label)
+        if fecha is None:
+            continue
+        setattr(destino, attr, fecha)
+        cambios.append((label, antes, fecha))
+        if primero is None:
+            toca_promesa = True
+        elif primero not in tocados:
+            tocados.append(primero)
+    if not cambios:
+        raise ValueError('No cambio ninguna fecha.')
+    _guardar_correccion(
+        proyecto, adj, usuario, 'Corrigio fechas pactadas', cambios, motivo,
+        promesa if toca_promesa else None, tocados,
+    )
+    return promesa
+
+
+def corregir_otrosi(
+    proyecto, adj, otrosi_id, usuario, *,
+    fecha_promesa=None, fecha_entrega=None, fecha_escritura=None, motivo='',
+):
+    """Corrige las fechas nuevas de un otrosi o novacion ya registrado.
+
+    Si es el ultimo que cambio esa fecha, corrige tambien la vigente; si hay uno
+    posterior, corrige la fecha anterior que ese otrosi muestra.
+    """
+    motivo = _validar_motivo(motivo)
+    valores = {
+        'fecha_promesa': fecha_promesa,
+        'fecha_entrega': fecha_entrega,
+        'fecha_escritura': fecha_escritura,
+    }
+    cadena = _cadena_otrosi(proyecto, adj)
+    pos = next((i for i, o in enumerate(cadena) if str(o.pk) == str(otrosi_id)), None)
+    if pos is None:
+        raise ValueError('El otrosi no existe en este negocio.')
+    otrosi = cadena[pos]
+    promesa = Promesas.objects.using(proyecto).filter(idadjudicacion=adj).first()
+    if promesa is None:
+        raise ValueError('El negocio no tiene promesa registrada.')
+    cambios, tocados, toca_promesa = [], [otrosi], False
+    for campo, sufijo, label in CAMPOS_FECHA_PACTADA:
+        antes = getattr(otrosi, sufijo + '_nueva')
+        if not antes:
+            continue  # este otrosi no cambio esa fecha
+        fecha = _leer_correccion(valores[sufijo], antes, label)
+        if fecha is None:
+            continue
+        setattr(otrosi, sufijo + '_nueva', fecha)
+        cambios.append((label, antes, fecha))
+        siguiente = next((o for o in cadena[pos + 1:] if getattr(o, sufijo + '_nueva')), None)
+        if siguiente is None:
+            setattr(promesa, campo, fecha)
+            toca_promesa = True
+        elif getattr(siguiente, sufijo + '_anterior') == antes:
+            setattr(siguiente, sufijo + '_anterior', fecha)
+            if siguiente not in tocados:
+                tocados.append(siguiente)
+    if not cambios:
+        raise ValueError('No cambio ninguna fecha.')
+    es_novacion = otrosi.tipo == PromesaOtrosi.TIPO_NOVACION
+    _guardar_correccion(
+        proyecto, adj, usuario,
+        'Corrigio la novacion' if es_novacion else 'Corrigio el otrosi',
+        cambios, motivo, promesa if toca_promesa else None, tocados,
+    )
+    return otrosi
 
 
 def listar_otrosi(proyecto, adj):
