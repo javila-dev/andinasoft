@@ -150,14 +150,26 @@ def costo_sugerido(proyecto, negocio_ref):
     return out
 
 
+def vencimiento_sugerido(proyecto, negocio_ref):
+    """La última cuota del plan de pagos, que es cuando de verdad vence lo que falta. Vacío si ya pasó o no hay plan."""
+    from andinasoft.shared_models import PlanPagos
+
+    if not (negocio_ref or '').upper().startswith('ADJ'):
+        return ''
+    ultima = PlanPagos.objects.using(proyecto).filter(adj=negocio_ref).order_by('-fecha').values_list('fecha', flat=True).first()
+    return ultima.isoformat() if ultima and ultima > timezone.localdate() else ''
+
+
 # ---------------------------------------------------------------------------
 # Registro
 # ---------------------------------------------------------------------------
 
 def registrar(conciliacion, datos, user):
     """
-    datos = {tipo, empresa, proyecto, negocio_ref, concepto, fecha, nota,
-             titulares: [{identificacion, nombre, valor_venta, valor_intereses, numero, cruce_cuenta, cruce_cuenta_nombre, ya_cruzado}]}
+    datos = {tipo, empresa, proyecto, negocio_ref, concepto, fecha, vencimiento, nota,
+             titulares: [{identificacion, nombre, valor_venta, valor_intereses, valor_cruce, numero, cruce_cuenta, cruce_cuenta_nombre, ya_cruzado}]}
+    `valor_cruce` es cuánto del anticipo se cruza al facturar; sin él se cruza la factura completa. Si es menos, la
+    factura queda con saldo por cobrar.
     """
     tipo = datos.get('tipo')
     if tipo not in dict(FacturaConciliacion.TIPO_CHOICES):
@@ -166,6 +178,14 @@ def registrar(conciliacion, datos, user):
         fecha = datetime.date.fromisoformat(datos.get('fecha') or '')
     except ValueError:
         raise FacturacionError('Indica la fecha de la factura.')
+    vencimiento = None
+    if tipo == FacturaConciliacion.TIPO_ALEGRA and datos.get('vencimiento'):
+        try:
+            vencimiento = datetime.date.fromisoformat(datos['vencimiento'])
+        except (TypeError, ValueError):
+            raise FacturacionError('La fecha de vencimiento no es válida.')
+        if vencimiento < fecha:
+            raise FacturacionError('El vencimiento no puede ser anterior a la fecha de la factura.')
     titulares = datos.get('titulares') or []
     if not titulares:
         raise FacturacionError('No hay titulares para facturar.')
@@ -206,7 +226,7 @@ def registrar(conciliacion, datos, user):
     # reintento del navegador no pueden pasar la revisión a la vez y crear dos grupos (dos facturas DIAN).
     with transaction.atomic():
         Conciliacion.objects.select_for_update().filter(pk=conciliacion.pk).first()
-        facturas = _crear_registros(conciliacion, datos, user, tipo, fecha, titulares, idents, empresa, costo)
+        facturas = _crear_registros(conciliacion, datos, user, tipo, fecha, titulares, idents, empresa, costo, vencimiento)
     if tipo == FacturaConciliacion.TIPO_INFORMATIVA:
         con_venta = [f for f in facturas if f.valor_venta > 0]  # solo intereses no factura el inmueble
         if con_venta:
@@ -216,7 +236,14 @@ def registrar(conciliacion, datos, user):
     return facturas
 
 
-def _crear_registros(conciliacion, datos, user, tipo, fecha, titulares, idents, empresa, costo):
+def recaudo_contado_hasta(conciliacion, proyecto, negocio_ref):
+    """Hasta qué fecha está contado lo recaudado de ese negocio en la conciliación: el corte, o más allá si alguien lo
+    volvió a leer después."""
+    hasta = conciliacion.recaudos_releidos.filter(proyecto=proyecto, negocio_ref=negocio_ref).values_list('hasta', flat=True).first()
+    return max(conciliacion.fecha_corte, hasta) if hasta else conciliacion.fecha_corte
+
+
+def _crear_registros(conciliacion, datos, user, tipo, fecha, titulares, idents, empresa, costo, vencimiento=None):
     previas = list(FacturaConciliacion.objects.filter(
         proyecto=datos.get('proyecto') or '', negocio_ref=datos.get('negocio_ref') or '', identificacion__in=idents,
     ).exclude(estado=FacturaConciliacion.ESTADO_ANULADA).order_by('id'))
@@ -233,6 +260,8 @@ def _crear_registros(conciliacion, datos, user, tipo, fecha, titulares, idents, 
             '. ¿Registrar otra de todos modos?')
 
     grupo = str(uuid.uuid4())
+    hasta = (recaudo_contado_hasta(conciliacion, datos.get('proyecto') or '', datos.get('negocio_ref') or '')
+             if tipo == FacturaConciliacion.TIPO_ALEGRA else None)
     creadas = []
     for t in titulares:
         try:
@@ -251,6 +280,20 @@ def _crear_registros(conciliacion, datos, user, tipo, fecha, titulares, idents, 
         cruce_cuenta = (t.get('cruce_cuenta') or '').strip()
         # Sin cuenta de anticipos no hay cruce; en informativas también puede venir ya cruzado en contabilidad.
         ya_cruzado = not cruce_cuenta or (bool(t.get('ya_cruzado')) and tipo == FacturaConciliacion.TIPO_INFORMATIVA)
+        # Cruzar menos que la factura la deja con saldo por cobrar. Solo si se crea en Alegra: una informativa se
+        # emitió por fuera y su saldo se lleva allá.
+        cruce_valor = None
+        if tipo == FacturaConciliacion.TIPO_ALEGRA and cruce_cuenta and t.get('valor_cruce') not in (None, ''):
+            try:
+                cruce_valor = Decimal(str(t['valor_cruce'])).quantize(CENT)
+            except Exception:
+                raise FacturacionError(f'{t.get("identificacion")}: el valor que se cruza del anticipo no es válido.')
+            if not 0 <= cruce_valor <= total:
+                raise FacturacionError(f'{t.get("identificacion")}: del anticipo se cruza entre 0 y el total de la factura (${total:,.0f}).')
+            if cruce_valor == total:
+                cruce_valor = None
+            elif cruce_valor == 0:
+                ya_cruzado = True  # no hay anticipo que cruzar: la factura queda toda por cobrar
         creadas.append(FacturaConciliacion(
             conciliacion=conciliacion, grupo=grupo, tipo=tipo, empresa=empresa, proyecto=datos.get('proyecto') or '',
             negocio_ref=datos.get('negocio_ref') or '', identificacion=t['identificacion'], nombre=t.get('nombre') or '',
@@ -259,6 +302,7 @@ def _crear_registros(conciliacion, datos, user, tipo, fecha, titulares, idents, 
             cruce_cuenta=cruce_cuenta, cruce_cuenta_nombre=(t.get('cruce_cuenta_nombre') or '') if cruce_cuenta else '',
             cruce_estado=FacturaConciliacion.CRUCE_NO_APLICA if ya_cruzado else FacturaConciliacion.CRUCE_PENDIENTE,
             estado=FacturaConciliacion.ESTADO_REGISTRADA if tipo == FacturaConciliacion.TIPO_INFORMATIVA else FacturaConciliacion.ESTADO_PENDIENTE,
+            cruce_valor=cruce_valor, recaudo_hasta=hasta, vencimiento=vencimiento,
             nota=(datos.get('nota') or '')[:2000], created_by=user,
         ))
     if creadas and costo > 0:
@@ -314,20 +358,22 @@ def payload_factura(f, config, contacto_id):
         return d
 
     ref = f'{f.proyecto} {f.negocio_ref}'
+    # Una factura que queda con saldo es a crédito, diga lo que diga la configuración del proyecto.
+    forma_pago = 'CREDIT' if f.es_parcial else (config.forma_pago or 'CREDIT')
     if f.valor_venta > 0:
         items.append(linea(config.item_venta_id, f.valor_venta, f'Venta inmueble {ref}'))
     if f.valor_intereses > 0:
         items.append(linea(config.item_intereses_id, f.valor_intereses, f'Intereses de financiación {ref}'))
     payload = {
         'date': f.fecha.isoformat(),
-        'dueDate': (f.fecha + datetime.timedelta(days=config.dias_vencimiento or 0)).isoformat(),
+        'dueDate': (f.vencimiento or f.fecha + datetime.timedelta(days=config.dias_vencimiento or 0)).isoformat(),
         'client': {'id': int(contacto_id)},
         'items': items,
         'numberTemplate': {'id': int(config.numeracion_id)},
-        'paymentForm': config.forma_pago or 'CREDIT',
+        'paymentForm': forma_pago,
         'observations': f'Conciliación de terceros · {ref} · FC-{f.pk}'[:500],
     }
-    if (config.forma_pago or 'CREDIT') == 'CASH':
+    if forma_pago == 'CASH':
         payload['paymentMethod'] = 'INSTRUMENT_NOT_DEFINED'
     if config.centro_costo_id:
         payload['costCenter'] = {'id': int(config.centro_costo_id)}
@@ -469,11 +515,20 @@ def _encadenar(f, config, usuario):
     petición (la pantalla los encadena), para no juntar varias llamadas largas a Alegra en un solo request."""
     if f.estado == FacturaConciliacion.ESTADO_EMITIDA:
         marcar_escritura(f, usuario)
+        if f.cruce_estado != FacturaConciliacion.CRUCE_PENDIENTE:
+            _anotar_abonos(f)
     return f
 
 
+def _anotar_abonos(f):
+    """Los recibos que ya entraron después del recaudo con el que se facturó: quedan listos para abonarse."""
+    if f.es_parcial:
+        from conciliacion_terceros import abonos
+        abonos.detectar_seguro(f)
+
+
 def siguiente_paso(f, cfg_emp=None):
-    """Lo que le falta a una factura, en orden: 'enviar', 'costo', 'cruzar', 'autorrenta' o '' si no falta nada
+    """Lo que le falta a una factura, en orden: 'enviar', 'costo', 'cruzar', 'abonar', 'autorrenta' o '' si no falta nada
     (o si lo que sigue depende de una acción del usuario, como emitir un borrador). Una informativa no tiene pasos:
     se emitió por fuera y aquí solo queda registrada."""
     if f.estado == FacturaConciliacion.ESTADO_ANULADA:
@@ -492,6 +547,9 @@ def siguiente_paso(f, cfg_emp=None):
         return 'costo'
     if f.cruce_estado == FacturaConciliacion.CRUCE_PENDIENTE and f.cruce_cuenta and not f.error_cruce:
         return 'cruzar'
+    if f.es_parcial and f.cruce_estado != FacturaConciliacion.CRUCE_PENDIENTE \
+            and any(a.estado == a.ESTADO_PENDIENTE and not a.error for a in f.abonos.all()):
+        return 'abonar'
     return autorrenta()
 
 
@@ -636,8 +694,8 @@ def cruzar(f, config):
         referencia = f'CRUCE-FC-{f.pk}'
 
         def construir():
-            # El cruce acredita la CxC por el valor registrado. Si la factura en Alegra vale otra cosa (p. ej. con
-            # impuesto), quedaría un saldo abierto en la CxC: no se envía y queda el error para revisarlo.
+            # El cruce acredita la CxC por lo que había de anticipo. Si la factura en Alegra vale otra cosa que el registro
+            # (p. ej. con impuesto), quedaría un saldo que nadie dejó a propósito: no se envía y queda el error para revisarlo.
             total_alegra = ((f.respuesta or {}).get('factura') or {}).get('total')
             try:
                 total_alegra = Decimal(str(total_alegra)) if total_alegra not in (None, '') else None
@@ -658,9 +716,9 @@ def cruzar(f, config):
                 'observations': f'Cruce anticipo factura {f.numero} · {f.proyecto} {f.negocio_ref} · FC-{f.pk}'[:500],
                 'reference': referencia,
                 'entries': [
-                    dict({'id': int(halladas[0]['id']), 'debit': float(f.total), 'credit': 0, 'client': contacto,
+                    dict({'id': int(halladas[0]['id']), 'debit': float(f.valor_cruce), 'credit': 0, 'client': contacto,
                           'description': f'Cruce anticipo {f.proyecto} {f.negocio_ref}'}, **cc),
-                    dict({'id': int(config.cuenta_cxc_id), 'debit': 0, 'credit': float(f.total), 'client': contacto,
+                    dict({'id': int(config.cuenta_cxc_id), 'debit': 0, 'credit': float(f.valor_cruce), 'client': contacto,
                           'description': f'Factura {f.numero}',
                           'associatedDocument': {'idResource': int(f.alegra_invoice_id), 'resourceType': 'invoice'}}, **cc),
                 ],
@@ -679,6 +737,8 @@ def cruzar(f, config):
         except Exception as exc:
             f.error_cruce = (f'{exc} Al reintentar, el sistema busca primero en Alegra el journal «{referencia}».')[:4000]
         f.save()
+    if f.cruce_estado == FacturaConciliacion.CRUCE_REGISTRADO:
+        _anotar_abonos(f)
     return f
 
 
@@ -913,6 +973,9 @@ def verificar_anulacion(f, user):
     if f.alegra_journal_id or f.alegra_costo_journal_id:
         extra = ' Revisa en Alegra que también estén anulados sus journals de ' + ' y '.join(
             x for x, j in (('cruce', f.alegra_journal_id), ('costo', f.alegra_costo_journal_id)) if j) + '.'
+    abonados = [a.alegra_journal_id for a in f.abonos.all() if a.alegra_journal_id]
+    if abonados:
+        extra += f' También los de los recibos abonados: {", ".join(abonados)}.'
     return True, f'La factura {f.numero} está {marca["motivo"]}: el registro quedó anulado aquí y deja de contar.{extra}'
 
 

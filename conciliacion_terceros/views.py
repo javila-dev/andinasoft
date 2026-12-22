@@ -28,9 +28,10 @@ from conciliacion_terceros import cierres, engine
 from conciliacion_terceros.export import construir_libro, construir_libro_cierre
 from conciliacion_terceros.formatos import leer_fuente
 from conciliacion_terceros import ajustes as ajustes_srv
-from conciliacion_terceros import correccion, facturacion
+from conciliacion_terceros import abonos, correccion, facturacion
 from conciliacion_terceros import incluidos as incluidos_srv
 from conciliacion_terceros.models import (
+    AbonoFactura,
     AjusteConciliacion,
     CierrePeriodo,
     ConfigFacturacion,
@@ -476,6 +477,11 @@ def _ajustes_manuales(conc):
     return out
 
 
+def _abono_json(a):
+    return {'id': a.pk, 'recibo': a.numrecibo, 'fecha': a.fecha.isoformat(), 'valor': str(a.valor), 'estado': a.estado,
+            'estado_label': a.get_estado_display(), 'nota': a.nota, 'error': a.error, 'journal': a.alegra_journal_id}
+
+
 def _factura_json(f, inc=None):
     return {
         'incluido_archivo': bool(inc) and incluidos_srv.factura_incluida(f, inc),
@@ -485,6 +491,9 @@ def _factura_json(f, inc=None):
         'concepto_label': f.get_concepto_display(), 'fecha': f.fecha.isoformat(), 'numero': f.numero,
         'valor_venta': str(f.valor_venta), 'valor_intereses': str(f.valor_intereses), 'total': str(f.total),
         'intereses_previos': str(f.intereses_previos),
+        'parcial': f.es_parcial, 'valor_cruce': str(f.valor_cruce), 'abonado': str(f.abonado), 'saldo': str(f.saldo),
+        'vencimiento': f.vencimiento.isoformat() if f.vencimiento else '',
+        'abonos': [_abono_json(a) for a in f.abonos.all()] if f.es_parcial else [],
         'cruce_cuenta': f.cruce_cuenta, 'cruce_estado': f.cruce_estado, 'cruce_label': f.get_cruce_estado_display(),
         'estado': f.estado, 'estado_label': f.get_estado_display(), 'alegra_invoice_id': f.alegra_invoice_id,
         'alegra_journal_id': f.alegra_journal_id, 'error': f.error, 'nota': f.nota,
@@ -507,7 +516,7 @@ def _crudos():
 
 
 def _facturas_por_tercero(conc, idents=None):
-    qs = conc.facturas.select_related('created_by')
+    qs = conc.facturas.select_related('created_by').prefetch_related('abonos')
     if idents is not None:
         qs = qs.filter(identificacion__in=idents)
     out, inc = defaultdict(list), _incluidos(conc)
@@ -813,6 +822,7 @@ PASOS_FACTURA = {
     'autorrenta': 'Autorretención por registrar',
     'costo': 'Costo por registrar',
     'cruzar': 'Cruce por registrar',
+    'abonar': 'Recibo por abonar',
     'enviar': 'Sin crear en Alegra',
     'emitir': 'En borrador por emitir',
 }
@@ -857,7 +867,7 @@ def _facturas_filtradas(request):
                for k in ('empresa', 'proyecto', 'estado', 'tipo', 'paso', 'q', 'periodo', 'desde', 'hasta')}
     if filtros['periodo'] not in ('mes', 'anio', 'rango'):
         filtros['periodo'] = 'rango' if (filtros['desde'] or filtros['hasta']) else ''
-    qs = FacturaConciliacion.objects.select_related('empresa', 'conciliacion', 'created_by')
+    qs = FacturaConciliacion.objects.select_related('empresa', 'conciliacion', 'created_by').prefetch_related('abonos')
     desde, hasta = _rango_fechas(filtros)
     filtros['desde_real'], filtros['hasta_real'] = desde, hasta
     if desde:
@@ -883,6 +893,8 @@ def _facturas_filtradas(request):
         qs = qs.filter(costo_estado=FacturaConciliacion.CRUCE_PENDIENTE, costo__gt=0)
     elif filtros['paso'] == 'cruzar':
         qs = qs.filter(cruce_estado=FacturaConciliacion.CRUCE_PENDIENTE).exclude(cruce_cuenta='')
+    elif filtros['paso'] == 'saldo':
+        qs = qs.filter(pk__in=[f.pk for f in abonos.con_saldo()])
     elif filtros['paso'] == 'enviar':
         qs = qs.filter(tipo=FacturaConciliacion.TIPO_ALEGRA,
                        estado__in=(FacturaConciliacion.ESTADO_PENDIENTE, FacturaConciliacion.ESTADO_ERROR))
@@ -958,6 +970,7 @@ def facturas(request):
         'enviar': vigentes.filter(tipo=FacturaConciliacion.TIPO_ALEGRA,
                                   estado__in=(FacturaConciliacion.ESTADO_PENDIENTE, FacturaConciliacion.ESTADO_ERROR)).count(),
         'emitir': vigentes.filter(tipo=FacturaConciliacion.TIPO_ALEGRA, estado=FacturaConciliacion.ESTADO_BORRADOR).count(),
+        'saldo': len(abonos.con_saldo()),
     }
     # Los demás filtros, para no perderlos al cambiar de periodo.
     otros = {k: v for k, v in filtros.items() if k in ('empresa', 'proyecto', 'estado', 'tipo', 'paso', 'q') and v}
@@ -1162,9 +1175,12 @@ def facturas_accion(request, factura_id, accion):
     porque ninguno cambia sus cifras. Crear la factura en Alegra sigue siendo cosa de la conciliación."""
     _guard(request)
     f = get_object_or_404(FacturaConciliacion.objects.select_related('empresa'), pk=factura_id)
+    mensaje = ''
     try:
         if accion == 'autorrenta':
             facturacion.registrar_autorrenta(f)
+        elif accion == 'abonar':
+            mensaje = _abonar(f)
         elif accion in ('costo', 'cruzar'):
             cfg = facturacion.config_de(f.proyecto)
             if not cfg:
@@ -1178,7 +1194,7 @@ def facturas_accion(request, factura_id, accion):
         return JsonResponse({'detail': str(exc)}, status=400)
     f.refresh_from_db()
     cfg_emp = facturacion.config_empresa(f.empresa_id)
-    return JsonResponse({'ok': True, 'factura': {
+    return JsonResponse({'ok': True, 'mensaje': mensaje, 'factura': {
         'id': f.pk, 'estado': f.estado, 'estado_label': f.get_estado_display(),
         'autorrenta': str(f.autorrenta), 'autorrenta_estado': f.autorrenta_estado,
         'autorrenta_label': f.get_autorrenta_estado_display(), 'error_autorrenta': f.error_autorrenta,
@@ -1272,7 +1288,9 @@ def factura_costo_sugerido(request, pk):
     _guard(request)
     get_object_or_404(Conciliacion, pk=pk)
     try:
-        return JsonResponse({'ok': True, **facturacion.costo_sugerido(request.GET.get('proyecto'), request.GET.get('ref'))})
+        proyecto, ref = request.GET.get('proyecto'), request.GET.get('ref')
+        return JsonResponse({'ok': True, **facturacion.costo_sugerido(proyecto, ref),
+                             'vencimiento': facturacion.vencimiento_sugerido(proyecto, ref)})
     except Exception as exc:
         return JsonResponse({'detail': f'No se pudo calcular el costo: {exc}'}, status=400)
 
@@ -1374,6 +1392,24 @@ def contacto_alegra(request):
     return JsonResponse({'ok': True, 'contacto': contacto})
 
 
+def _abonar(f):
+    """Busca los recibos que le faltan a una factura con saldo y los abona; devuelve qué pasó, para decirlo."""
+    if not f.es_parcial:
+        raise facturacion.FacturacionError('Esta factura se cruzó completa: no tiene saldo que abonar.')
+    if f.cruce_estado == FacturaConciliacion.CRUCE_PENDIENTE:
+        raise facturacion.FacturacionError('Primero registra el cruce del anticipo de esta factura.')
+    hechos = [a for a in abonos.aplicar(f, revisado=True)]
+    for a in hechos:
+        if a.error:
+            raise facturacion.FacturacionError(f'Recibo {a.numrecibo}: {a.error}')
+    listos = [a for a in hechos if a.estado == AbonoFactura.ESTADO_REGISTRADO]
+    if listos:
+        return f'Se abonaron {len(listos)} recibo(s) por ${sum(a.valor for a in listos):,.0f}.'
+    if hechos:
+        return hechos[0].nota
+    return 'No hay recibos nuevos en Alegra para abonarle a esta factura.'
+
+
 def _factura_respuesta(conc, facturas, mensaje=''):
     engine.ejecutar(conc, usar_cache=True)
     return JsonResponse(dict(ok=True, mensaje=mensaje, facturas=[_factura_json(f) for f in facturas],
@@ -1425,6 +1461,8 @@ def factura_accion(request, pk, factura_id, accion):
             if not cfg:
                 raise facturacion.FacturacionError('El proyecto no tiene configuración de facturación.')
             facturacion.cruzar(f, cfg)
+        elif accion == 'abonar':
+            mensaje = _abonar(f)
         elif accion == 'autorrenta':
             facturacion.registrar_autorrenta(f)
         elif accion in ('enviar', 'reintentar'):
@@ -1591,7 +1629,9 @@ def _movimientos_de_la_cuenta(conc, ident, empresa_id, cuenta):
                  else f.cruce_estado != FacturaConciliacion.CRUCE_NO_APLICA)
         if f.vigente and hecho:
             facturas.append(f.pk)
-    return {'ajustes': ajustes, 'facturas': facturas}
+    abonados = AbonoFactura.objects.filter(factura__empresa_id=empresa_id, factura__identificacion=ident, cuenta=cuenta,
+                                           estado=AbonoFactura.ESTADO_REGISTRADO)
+    return {'ajustes': ajustes, 'facturas': facturas, 'abonos': list(abonados.values_list('pk', flat=True))}
 
 
 def _saldos_manuales_json(conc):
@@ -1607,7 +1647,7 @@ def _saldos_manuales_json(conc):
             'cuenta': s.cuenta, 'cuenta_nombre': s.cuenta_nombre,
             'identificacion': s.identificacion, 'nombre': s.nombre,
             'saldo': str(s.saldo), 'archivo': str(s.saldo_archivo), 'nota': s.nota,
-            'con_movimientos': bool((s.incluidos or {}).get('ajustes') or (s.incluidos or {}).get('facturas')),
+            'con_movimientos': any((s.incluidos or {}).get(k) for k in ('ajustes', 'facturas', 'abonos')),
             'por': s.created_by.get_username() if s.created_by else '',
             'en': timezone.localtime(s.updated_at).strftime('%d/%m/%Y %H:%M') if s.updated_at else '',
             # El archivo de la empresa se cargó después de poner este saldo: puede que ya lo traiga.

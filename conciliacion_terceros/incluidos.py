@@ -54,6 +54,17 @@ def factura_incluida(f, inc):
     return f.pk in inc.get(f.empresa_id, VACIO)[1]
 
 
+def abono_en_archivo(ab, fuente, corte):
+    """Si el archivo de la empresa ya trae el abono de un recibo a una factura. Se decide solo, por las fechas: el
+    asiento cae dentro del corte y ya estaba registrado cuando la contabilidad sacó el archivo (o cuando se cargó aquí,
+    si el archivo no dice cuándo se generó)."""
+    if not fuente or not ab.registrado_en or ab.fecha > corte:
+        return False
+    if fuente.cargado_en and ab.registrado_en > fuente.cargado_en:
+        return False
+    return not fuente.generado_en or _fecha_local(ab.registrado_en) <= fuente.generado_en
+
+
 def movimientos_en_corte(fuente):
     """Movimientos aplicados de la conciliación en la empresa del archivo, con fecha dentro del corte (o sin fecha)."""
     conc, emp, corte = fuente.conciliacion, fuente.empresa_id, fuente.conciliacion.fecha_corte
@@ -89,8 +100,8 @@ def movimientos_en_corte(fuente):
             'tipo': 'factura', 'id': f.pk, 'referencia': f'FC-{f.pk}', 'fecha': f.fecha,
             'registrado_en': f.cruce_registrado_en or f.created_at,
             'descripcion': f'Cruce de anticipo · factura {f.numero or "(sin número)"} · {f.identificacion} · {f.proyecto} {f.negocio_ref}',
-            'valor': f.total, 'estado': f.get_cruce_estado_display() + (f' · {f.alegra_journal_id}' if f.alegra_journal_id else ''),
-            'efectos': [(f.identificacion, f.cruce_cuenta, -f.total)],
+            'valor': f.valor_cruce, 'estado': f.get_cruce_estado_display() + (f' · {f.alegra_journal_id}' if f.alegra_journal_id else ''),
+            'efectos': [(f.identificacion, f.cruce_cuenta, -f.valor_cruce)],
         })
     return out
 

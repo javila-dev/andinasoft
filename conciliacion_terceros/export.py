@@ -170,7 +170,7 @@ def construir_libro(conciliacion):
                      'Saldo del archivo', 'Diferencia', '¿Incluye lo registrado aquí?', 'Nota', 'Quién', 'Cuándo'],
                 [26, 14, 30, 16, 34, 16, 16, 16, 24, 40, 16, 18])
         for m in manuales:
-            incluye = bool((m.incluidos or {}).get('ajustes') or (m.incluidos or {}).get('facturas'))
+            incluye = any((m.incluidos or {}).get(k) for k in ('ajustes', 'facturas', 'abonos'))
             _row(sa, [m.empresa.nombre, m.cuenta, m.cuenta_nombre, m.identificacion, m.nombre, m.saldo,
                       m.saldo_archivo, m.saldo - m.saldo_archivo, 'Sí' if incluye else 'No', m.nota,
                       m.created_by.get_username() if m.created_by else '',

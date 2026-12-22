@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
@@ -578,6 +580,12 @@ class FacturaConciliacion(models.Model):
     alegra_journal_id = models.CharField(max_length=40, blank=True, default='')
     # Cuándo quedó registrado el cruce en la contabilidad: un archivo generado antes no puede traerlo.
     cruce_registrado_en = models.DateTimeField(null=True, blank=True)
+    # Cuánto del anticipo se cruza al facturar. Vacío = la factura completa. Si es menos, la factura queda con saldo
+    # por cobrar y los recibos que entren después lo van abonando (AbonoFactura).
+    cruce_valor = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    # Hasta qué fecha está contado el recaudo del que salió ese cruce: lo de después son abonos nuevos.
+    recaudo_hasta = models.DateField(null=True, blank=True)
+    vencimiento = models.DateField(null=True, blank=True)  # vacío = los días configurados en el proyecto
     # Costo del inmueble: uno por negocio (va en la primera factura del grupo), a nombre de la empresa.
     costo = models.DecimalField(max_digits=18, decimal_places=2, default=0)
     costo_estado = models.CharField(max_length=20, choices=CRUCE_CHOICES, default=CRUCE_NO_APLICA)
@@ -616,3 +624,74 @@ class FacturaConciliacion(models.Model):
     @property
     def vigente(self):
         return self.estado not in (self.ESTADO_ANULADA, self.ESTADO_ERROR, self.ESTADO_PENDIENTE)
+
+    @property
+    def valor_cruce(self):
+        """Lo que se cruza contra el anticipo al facturar: toda la factura, salvo que se haya dejado saldo."""
+        return self.total if self.cruce_valor is None else self.cruce_valor
+
+    @property
+    def es_parcial(self):
+        return self.valor_cruce < self.total
+
+    @property
+    def pagado_fuera(self):
+        """Lo que en Alegra le bajó el saldo a la factura sin pasar por aquí, aceptado por quien lo revisó."""
+        return Decimal(str((self.respuesta or {}).get('pagado_fuera') or 0))
+
+    @property
+    def abonado(self):
+        """Lo que los recibos posteriores le han abonado ya en la contabilidad."""
+        if not self.es_parcial:
+            return Decimal(0)
+        return sum((a.valor for a in self.abonos.all() if a.estado == AbonoFactura.ESTADO_REGISTRADO), Decimal(0))
+
+    @property
+    def saldo(self):
+        """Lo que la factura tiene por cobrar, según lo registrado aquí."""
+        return self.total - self.valor_cruce - self.abonado - self.pagado_fuera if self.es_parcial else Decimal(0)
+
+
+class AbonoFactura(models.Model):
+    """
+    Lo que un recibo de Andinasoft le abona a una factura que quedó con saldo. El recibo entra completo al anticipo
+    del cliente (28) y este asiento pasa de ahí a la cuenta por cobrar solo el capital y solo hasta el saldo: lo que
+    sobra se queda en la 28. Uno por factura y recibo, para que un reintento no lo cruce dos veces.
+    """
+    ESTADO_PENDIENTE = 'pendiente'
+    ESTADO_REGISTRADO = 'registrado'
+    ESTADO_OMITIDO = 'omitido'
+    ESTADO_CHOICES = ((ESTADO_PENDIENTE, 'Por registrar'), (ESTADO_REGISTRADO, 'Registrado'),
+                      (ESTADO_OMITIDO, 'No se cruza'))
+
+    factura = models.ForeignKey(FacturaConciliacion, on_delete=models.CASCADE, related_name='abonos')
+    numrecibo = models.CharField(max_length=20)
+    recibo_fecha = models.DateField()
+    recibo_valor = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    fecha = models.DateField()  # la del asiento: la del recibo, o la de la factura si es posterior
+    valor = models.DecimalField(max_digits=18, decimal_places=2, default=0)
+    # La cuenta de anticipos donde entró el recibo, que es de donde sale el abono.
+    cuenta_id = models.CharField(max_length=40, blank=True, default='')
+    cuenta = models.CharField(max_length=30, blank=True, default='')
+    cuenta_nombre = models.CharField(max_length=255, blank=True, default='')
+    estado = models.CharField(max_length=20, choices=ESTADO_CHOICES, default=ESTADO_PENDIENTE)
+    nota = models.CharField(max_length=255, blank=True, default='')  # por qué no se cruza
+    error = models.TextField(blank=True, default='')
+    alegra_journal_id = models.CharField(max_length=40, blank=True, default='')
+    registrado_en = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Abono a factura'
+        verbose_name_plural = 'Abonos a facturas'
+        ordering = ['fecha', 'id']
+        constraints = [
+            models.UniqueConstraint(fields=['factura', 'numrecibo'], name='unique_abono_factura_recibo'),
+        ]
+
+    def __str__(self):
+        return f'{self.referencia} {self.valor} ({self.estado})'
+
+    @property
+    def referencia(self):
+        return f'ABONO-FC-{self.factura_id}-{self.numrecibo}'

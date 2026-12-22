@@ -553,7 +553,8 @@ class AlegraIntegrationService:
                 'document': self._document_summary(doc),
             }
 
-        self._try_send_batch_document(batch, doc, client_by_empresa, retry_failed=retry_failed)
+        if self._try_send_batch_document(batch, doc, client_by_empresa, retry_failed=retry_failed) == 'sent':
+            self._abonar_factura(doc)
         doc.refresh_from_db()
         batch.refresh_from_db()
 
@@ -876,6 +877,14 @@ class AlegraIntegrationService:
             doc.save(update_fields=['status', 'error', 'updated_at'])
             return 'failed'
 
+    @staticmethod
+    def _abonar_factura(doc):
+        """Un recibo recién enviado cuyo negocio ya tiene factura con saldo se le abona de una vez. Si no se puede, el
+        recibo queda igual de bien enviado y el abono queda pendiente en el listado de facturas."""
+        if doc.document_type == 'receipt':
+            from conciliacion_terceros.abonos import aplicar_recibo
+            aplicar_recibo(doc)
+
     def _send_batch_documents(self, batch, *, retry_failed=True):
         """Envía todo lo enviable del lote. Un documento que falla no detiene a los demás."""
         batch.status = AlegraSyncBatch.STATUS_PROCESSING
@@ -901,9 +910,10 @@ class AlegraIntegrationService:
                 doc.save(update_fields=['status', 'error', 'updated_at'])
                 continue
 
-            self._try_send_batch_document(
+            if self._try_send_batch_document(
                 batch, doc, client_by_empresa, retry_failed=retry_failed,
-            )
+            ) == 'sent':
+                self._abonar_factura(doc)
 
         self._finalize_batch_send(batch)
         batch.refresh_from_db()

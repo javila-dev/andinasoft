@@ -445,14 +445,15 @@ def calcular(conciliacion, usar_cache=False):
         if sm.empresa_id not in confirmadas:
             continue
         e = entrada(sm.identificacion, sm.empresa_id, sm.cuenta, sm.cuenta_nombre)
-        ids_manual = (incl.ids_de(sm.incluidos, 'ajustes'), incl.ids_de(sm.incluidos, 'facturas'))
+        ids_manual = (incl.ids_de(sm.incluidos, 'ajustes'), incl.ids_de(sm.incluidos, 'facturas'),
+                      incl.ids_de(sm.incluidos, 'abonos'))
         # Con un archivo más nuevo encima, el saldo a mano caduca: se sigue viendo, pero ya no manda.
         vencido, motivo = incl.caduco(sm, fuente_de.get(sm.empresa_id))
         e['manual'] = {
             'saldo': str(sm.saldo), 'archivo': str(e['saldo_archivo']), 'nota': sm.nota,
             'por': sm.created_by.get_username() if sm.created_by else '',
             'en': timezone.localtime(sm.updated_at).strftime('%d/%m/%Y %H:%M') if sm.updated_at else '',
-            'con_movimientos': bool(ids_manual[0] or ids_manual[1]),
+            'con_movimientos': any(ids_manual),
             'caducado': vencido, 'motivo': motivo,
         }
         if vencido:
@@ -488,7 +489,7 @@ def calcular(conciliacion, usar_cache=False):
         # Igual que los traslados: lo de Alegra cuenta solo cuando existe allá. Un borrador no está facturado.
         return fac.vigente and (fac.tipo != FacturaConciliacion.TIPO_ALEGRA or fac.estado == FacturaConciliacion.ESTADO_EMITIDA)
 
-    for fac in conciliacion.facturas.select_related('empresa'):
+    for fac in conciliacion.facturas.select_related('empresa').prefetch_related('abonos'):
         if not cuenta_como_facturada(fac):
             continue
         facturas[alias_a.get(fac.identificacion, fac.identificacion)].append(fac)
@@ -496,15 +497,31 @@ def calcular(conciliacion, usar_cache=False):
         cruce_hecho = (fac.cruce_estado == FacturaConciliacion.CRUCE_REGISTRADO if alegra
                        else fac.cruce_estado != FacturaConciliacion.CRUCE_NO_APLICA)
         if cruce_hecho and fac.cruce_cuenta and no_contado('factura', fac.pk, fac.identificacion, fac.empresa_id, fac.cruce_cuenta):
-            entrada(fac.identificacion, fac.empresa_id, fac.cruce_cuenta, fac.cruce_cuenta_nombre)['ajustes'] -= fac.total
+            entrada(fac.identificacion, fac.empresa_id, fac.cruce_cuenta, fac.cruce_cuenta_nombre)['ajustes'] -= fac.valor_cruce
     # Facturas registradas en conciliaciones anteriores (con fecha hasta este corte): el negocio ya se facturó, así que
     # Andinasoft ya no lo espera. Su cruce, si se hizo, ya viene en el archivo de esta conciliación: no se resta otra vez.
     anteriores = FacturaConciliacion.objects.filter(conciliacion__fecha_corte__lt=corte, fecha__lte=corte) \
-        .exclude(conciliacion=conciliacion).select_related('conciliacion')
+        .exclude(conciliacion=conciliacion).select_related('conciliacion').prefetch_related('abonos')
     for fac in anteriores:
         if cuenta_como_facturada(fac):
             fac.de_otra_conciliacion = True
             facturas[alias_a.get(fac.identificacion, fac.identificacion)].append(fac)
+    # Recibos abonados a facturas que quedaron con saldo: salen del anticipo igual que el cruce inicial. Cuentan los de
+    # recibos que este corte ya tiene (o hasta donde se releyó el negocio); los de después son del corte siguiente.
+    leido_hasta = {(r.proyecto, str(r.negocio_ref)): max(corte, r.hasta) for r in conciliacion.recaudos_releidos.all()}
+    for fac in (x for fs in facturas.values() for x in fs):
+        fac.abonos_corte = ZERO
+        if not fac.es_parcial:
+            continue
+        limite = leido_hasta.get((fac.proyecto, str(fac.negocio_ref)), corte)
+        for ab in fac.abonos.all():
+            if ab.estado != ab.ESTADO_REGISTRADO or ab.fecha > limite:
+                continue
+            fac.abonos_corte += ab.valor
+            ids = inc_manual.get((clave_ident(fac.identificacion, fac.empresa_id), fac.empresa_id, ab.cuenta))
+            ya = ab.pk in ids[2] if ids else incl.abono_en_archivo(ab, fuente_de.get(fac.empresa_id), corte)
+            if fac.empresa_id in confirmadas and not ya:
+                entrada(fac.identificacion, fac.empresa_id, ab.cuenta, ab.cuenta_nombre)['ajustes'] -= ab.valor
 
     # Lado Andinasoft: negocios de todos los proyectos, con los que alguien volvió a leer después del corte.
     negocios = _aplicar_releidos(conciliacion, _negocios(conciliacion, usar_cache))
@@ -543,20 +560,26 @@ def calcular(conciliacion, usar_cache=False):
                 'solo_por_novacion': bool(n.get('solo_por_novacion')), 'releido': n.get('releido'),
             })
         for fac in facturas.get(ident, []):
-            # Lo facturado ahora más los intereses que ya se habían facturado antes de la conciliación.
-            facturado = fac.total + fac.intereses_previos
+            # Lo que la factura saca del anticipo —el cruce y los recibos abonados después; lo que siga por cobrar no ha
+            # salido de ahí— más los intereses que ya se habían facturado antes de la conciliación.
+            int_fac = min(fac.valor_intereses, fac.valor_cruce)
+            cap_fac = fac.valor_cruce - int_fac + fac.abonos_corte
+            facturado = cap_fac + int_fac + fac.intereses_previos
+            por_cobrar = fac.total - cap_fac - int_fac - fac.pagado_fuera if fac.es_parcial else ZERO
             esperado -= facturado
-            capital -= fac.valor_venta
-            intereses -= fac.valor_intereses + fac.intereses_previos
+            capital -= cap_fac
+            intereses -= int_fac + fac.intereses_previos
             lado_a.append({
                 'proyecto': fac.proyecto,
                 'ref': f'Factura {fac.numero or "(sin número)"}' + (' + intereses facturados antes' if fac.intereses_previos else '')
+                       + (f' · por cobrar {_fmt(por_cobrar)}' if por_cobrar > 0 else '')
                        + (f' · conciliación al {fac.conciliacion.fecha_corte:%d/%m/%Y}' if getattr(fac, 'de_otra_conciliacion', False) else ''),
                 'de_otra_conciliacion': bool(getattr(fac, 'de_otra_conciliacion', False)),
                 'situacion': 'factura',
                 'situacion_label': 'Facturado', 'estado': fac.get_estado_display(), 'origen': fac.get_tipo_display(),
                 'fecha_desistimiento': '', 'titulares': [ident], 'total_negocio': str(-facturado), 'valor': str(-facturado),
-                'suma': True, 'capital': str(-fac.valor_venta), 'intereses': str(-(fac.valor_intereses + fac.intereses_previos)),
+                'suma': True, 'capital': str(-cap_fac), 'intereses': str(-(int_fac + fac.intereses_previos)),
+                'facturado': str(fac.total + fac.intereses_previos), 'por_cobrar': str(por_cobrar),
                 'intereses_previos': str(fac.intereses_previos), 'no_radicado': '0',
                 'pagadores': [], 'cesiones': [], 'factura_id': fac.pk, 'negocio_ref': fac.negocio_ref,
             })

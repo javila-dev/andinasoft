@@ -1,6 +1,7 @@
 from django.contrib import admin
 
 from conciliacion_terceros.models import (
+    AbonoFactura,
     AjusteConciliacion,
     Conciliacion,
     ConciliacionLinea,
@@ -23,6 +24,13 @@ class FacturaConciliacionAdmin(admin.ModelAdmin):
     list_filter = ('tipo', 'estado', 'cruce_estado', 'empresa')
     search_fields = ('identificacion', 'numero', 'negocio_ref', 'alegra_invoice_id')
     readonly_fields = ('respuesta',)
+
+
+@admin.register(AbonoFactura)
+class AbonoFacturaAdmin(admin.ModelAdmin):
+    list_display = ('id', 'factura', 'numrecibo', 'fecha', 'valor', 'estado', 'alegra_journal_id', 'registrado_en')
+    list_filter = ('estado',)
+    search_fields = ('numrecibo', 'factura__identificacion', 'factura__numero', 'factura__negocio_ref')
 
 
 @admin.register(CorreccionIdentificacion)

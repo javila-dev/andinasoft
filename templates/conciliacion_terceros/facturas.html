@@ -47,6 +47,7 @@
     <a class="fc-chip {% if filtros.paso == 'cruzar' %}active{% endif %}" href="?paso=cruzar">Cruce <strong>{{ conteos.cruzar }}</strong></a>
     <a class="fc-chip {% if filtros.paso == 'emitir' %}active{% endif %}" href="?paso=emitir">Borradores por emitir <strong>{{ conteos.emitir }}</strong></a>
     <a class="fc-chip {% if filtros.paso == 'enviar' %}active{% endif %}" href="?paso=enviar">Sin crear en Alegra <strong>{{ conteos.enviar }}</strong></a>
+    {% if conteos.saldo %}<a class="fc-chip {% if filtros.paso == 'saldo' %}active{% endif %}" href="?paso=saldo">Con saldo por cobrar <strong>{{ conteos.saldo }}</strong></a>{% endif %}
     <a class="fc-chip {% if not filtros.paso and not filtros.estado %}active{% endif %}" href="?">Todas</a>
   </div>
 
@@ -164,6 +165,11 @@
                 {% if r.puede_pasos %}<button type="button" class="btn btn-link btn-sm p-0 fc-accion" data-accion="cruzar">registrar</button>{% endif %}
               {% else %}<span class="text-muted">—</span>{% endif %}
               {% if r.f.error_cruce %}<div class="fc-err" title="{{ r.f.error_cruce }}">{{ r.f.error_cruce|truncatechars:60 }}</div>{% endif %}
+              {% if r.f.es_parcial and r.puede_pasos and r.f.cruce_estado != 'pendiente' %}
+                <br><small class="text-muted">{% if r.f.saldo > 0 %}Por cobrar ${{ r.f.saldo|floatformat:0|intcomma }}{% else %}Pagada{% endif %}{% if r.f.abonado %} · abonos ${{ r.f.abonado|floatformat:0|intcomma }}{% endif %}</small>
+                {% if r.f.saldo > 0 %}<button type="button" class="btn btn-link btn-sm p-0 fc-accion" data-accion="abonar" title="Busca recibos ya enviados a Alegra que falten por abonarle">abonar recibos</button>{% endif %}
+                {% for a in r.f.abonos.all %}{% if a.error and a.estado == 'pendiente' %}<div class="fc-err" title="{{ a.error }}">Recibo {{ a.numrecibo }}: {{ a.error|truncatechars:60 }}</div>{% endif %}{% endfor %}
+              {% endif %}
             </td>
             <td class="fc-td-autorrenta">
               {% if r.f.autorrenta_estado == 'registrado' %}
@@ -245,6 +251,12 @@
   $('.fc-tabla').on('click', '.fc-accion', function () {
     var $b = $(this), $tr = $b.closest('tr'), id = $tr.data('id'), acc = $b.data('accion');
     if (acc === 'emitir' && !confirm('Se emite la factura ante la DIAN. ¿Seguir?')) return;
+    // Un recibo que falló puede tener detrás un pago hecho a mano en Alegra: se muestra el motivo antes de repetirlo.
+    if (acc === 'abonar') {
+      var fallos = $tr.find('.fc-err[title]').filter(function () { return /^Recibo /.test($(this).text()); })
+        .map(function () { return $(this).attr('title'); }).get();
+      if (!confirm((fallos.length ? fallos.join('\n') + '\n\n' : '') + '¿Abonarle a esta factura los recibos que ya están en Alegra?')) return;
+    }
     // La autorretención se muestra antes de mandarla: el asiento no se ve en ninguna otra parte hasta que existe.
     if (acc === 'autorrenta') { verAsiento([id], function () { enviarPaso($b, $tr, id, acc); }); return; }
     enviarPaso($b, $tr, id, acc);
@@ -255,6 +267,7 @@
     $.ajax({ url: URL_ACC.replace('__ID__', id).replace('__ACC__', acc), method: 'POST', headers: { 'X-CSRFToken': TOKEN } })
       .done(function (r) {
         var f = r.factura || {};
+        if (r.mensaje) alert(r.mensaje);
         if (acc === 'autorrenta' && f.autorrenta_estado === 'registrado' && !f.error_autorrenta) {
           $tr.find('.fc-td-autorrenta').html('<span class="fc-paso ok">$' + fmt.format(Math.round(Number(f.autorrenta))) + '</span>');
           $tr.find('.sel-fila').remove();
@@ -268,6 +281,7 @@
       })
       .fail(function (x) {
         alert((x.responseJSON && x.responseJSON.detail) || 'No se pudo registrar.');
+        if (acc === 'abonar') { location.reload(); return; }
         $b.prop('disabled', false).text(acc === 'emitir' ? 'emitir' : 'registrar');
       });
   }

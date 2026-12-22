@@ -716,9 +716,14 @@
               </div>
               <div class="table-responsive">
                 <table class="table table-sm table-bordered bg-white mb-2">
-                  <thead class="thead-light"><tr><th>Titular</th><th class="num fac-col-cap">Capital</th><th class="num fac-col-prev" title="Intereses de este negocio que ya se facturaron antes de la conciliación">Intereses ya facturados antes</th><th class="num fac-col-int">Intereses a facturar</th><th class="num">Total</th><th class="fac-info">N.º de factura</th><th>Cuenta de anticipos que se cruza</th><th class="fac-info">¿El cruce ya está en contabilidad?</th></tr></thead>
+                  <thead class="thead-light"><tr><th>Titular</th><th class="num fac-col-cap">Capital</th><th class="num fac-col-prev" title="Intereses de este negocio que ya se facturaron antes de la conciliación">Intereses ya facturados antes</th><th class="num fac-col-int">Intereses a facturar</th><th class="num">Total</th><th class="num fac-parcial" style="display:none">Se cruza del anticipo</th><th class="fac-info">N.º de factura</th><th>Cuenta de anticipos que se cruza</th><th class="fac-info">¿El cruce ya está en contabilidad?</th></tr></thead>
                   <tbody id="m-fac-filas"></tbody><tfoot id="m-fac-foot"></tfoot>
                 </table>
+              </div>
+              <div class="fac-parcial form-inline small mb-2" style="display:none">
+                <label class="mr-2" for="m-fac-vence">Vencimiento de la factura</label>
+                <input type="date" id="m-fac-vence" class="form-control form-control-sm mr-2">
+                <span class="text-muted">Los recibos que entren después le abonan a la factura solos.</span>
               </div>
               <label class="small mb-1 d-block" for="m-fac-nota">Nota (opcional)</label>
               <textarea id="m-fac-nota" class="form-control form-control-sm" rows="2"></textarea>
@@ -1046,7 +1051,7 @@
         if (n.situacion !== 'factura') return;
         var m = mios.filter(function (x) { return x.adj.proyecto === n.proyecto && x.adj.ref === n.negocio_ref; })[0];
         if (m) {
-          m.esperado += Number(n.valor); m.adj.facturado -= Number(n.valor);
+          m.esperado += Number(n.valor); m.adj.facturado += n.facturado ? Number(n.facturado) : -Number(n.valor);
           // El número de cada factura, para poder verlas sin abrir el negocio.
           if (m.adj.facturas.indexOf(n.ref) < 0) m.adj.facturas.push(n.ref);
         }
@@ -2075,6 +2080,7 @@
     if (cfg) $('#m-fac-empresa').val(cfg.empresa);
     $('#m-fac-fecha').val(HOY).attr('max', HOY).trigger('change');  // fecha local del servidor (toISOString daba la de mañana en la noche)
     ponerCosto(0); $('#m-fac-costo-calc').text('');  // el costo es de cada lote: nunca se arrastra el del negocio anterior
+    $('#m-fac-vence').val('');
     $('#m-fac-concepto').val('venta_intereses');
     var avisos = [];
     if (!cfg) avisos.push('El proyecto no tiene configuración de facturación: solo se puede registrar como informativa.');
@@ -2127,6 +2133,7 @@
         $('#m-fac-costo-calc').text(m2 ? ('Sugerido: lote ' + (r.inmueble || '') + ' de ' + fmt.format(area) + ' m² × $' + fmt.format(m2) + '/m² = $' + fmt.format(sug) + '. Puedes cambiarlo.')
                                        : 'El proyecto no tiene costo por m² configurado: escribe el costo.');
         if (!$('#m-fac-costo-valor').val()) ponerCosto(sug);
+        if (r.vencimiento && !$('#m-fac-vence').val()) $('#m-fac-vence').val(r.vencimiento);
       }).fail(function () { $('#m-fac-costo-calc').text('No se pudo calcular el costo sugerido: escríbelo.'); });
     }
     var k = fac.negocio.titulares.length;
@@ -2147,19 +2154,20 @@
     $('#m-fac-filas').html(fac.negocio.titulares.map(function (t) {
       var n = negocioDe(t, fac.proyecto, fac.ref);
       var cap = n ? Number(n.capital) : Number(fac.negocio.total_negocio) / k, inte = n ? Number(n.intereses) : 0;
-      var inteRecaudado = inte;
+      var inteRecaudado = inte, capRecaudado = cap;
       if (concepto === 'intereses') cap = 0;
       if (concepto === 'venta') inte = 0;
       var x = BY_IDENT[t] || { nombre: '', cuentas: [] };
       var ctas = cuentasEmpresa(emp);
       var defecto = mayorSaldo(t) || defectoNegocio;
       var saldoDe = function (cta) { var c = (x.cuentas || []).filter(function (y) { return y.empresa === emp && y.cuenta === cta; })[0]; return c ? Number(c.saldo) : 0; };
-      return '<tr data-ident="' + esc(t) + '" data-nombre="' + esc(x.nombre) + '" data-int-recaudado="' + inteRecaudado.toFixed(2) + '"><td><strong>' + esc(t) + '</strong> ' + esc(x.nombre) + '</td>' +
+      return '<tr data-ident="' + esc(t) + '" data-nombre="' + esc(x.nombre) + '" data-cap-recaudado="' + capRecaudado.toFixed(2) + '" data-int-recaudado="' + inteRecaudado.toFixed(2) + '"><td><strong>' + esc(t) + '</strong> ' + esc(x.nombre) + '</td>' +
         '<td class="fac-col-cap"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fac-cap" aria-label="Capital a facturar de ' + esc(t) + '" value="' + cap.toFixed(2) + '"></td>' +
         '<td class="fac-col-prev"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fac-prev" value="0" aria-label="Intereses ya facturados antes de ' + esc(t) + '" title="Intereses de este negocio que ya se facturaron antes (fuera de la conciliación). Se descuentan; no se facturan de nuevo.">' +
         '<small class="text-muted">de ' + fmt.format(inteRecaudado) + ' recaudados</small></td>' +
         '<td class="fac-col-int"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fac-int" aria-label="Intereses a facturar de ' + esc(t) + '" value="' + inte.toFixed(2) + '"></td>' +
         '<td class="num fac-tot"></td>' +
+        '<td class="num fac-parcial" style="display:none"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fac-abono" aria-label="Cuánto se cruza del anticipo de ' + esc(t) + '"><small class="text-muted fac-queda"></small></td>' +
         '<td class="fac-info"><input type="text" class="form-control form-control-sm fac-num" aria-label="Número de factura de ' + esc(t) + '" placeholder="Prefijo y número"></td>' +
         '<td><select class="form-control form-control-sm fac-cta" aria-label="Cuenta de anticipos que se cruza de ' + esc(t) + '"><option value="">— Sin cruce —</option>' + ctas.map(function (c) {
           return '<option value="' + esc(c.cuenta) + '" data-nombre="' + esc(c.cuenta_nombre) + '"' + (c.cuenta === defecto ? ' selected' : '') + '>' + esc(c.cuenta + ' ' + c.cuenta_nombre) + ' (saldo ' + fmt.format(saldoDe(c.cuenta)) + ')</option>';
@@ -2186,19 +2194,38 @@
     totalFac();
   }
   $('#m-fac-con-prev').on('change', columnasFac);
+  // Si se factura más de lo recaudado, del anticipo solo se cruza lo que hay y la factura queda con el saldo.
+  function esParcial() { return !!(fac && fac.parcial && $('#m-fac-tipo').val() === 'alegra'); }
+  function pintarParcial() {
+    if (!fac) return;
+    fac.parcial = false;
+    $('#m-fac-filas tr').each(function () {
+      var $tr = $(this), $a = $tr.find('.fac-abono');
+      var cap = Number($tr.find('.fac-cap').val() || 0), inte = Number($tr.find('.fac-int').val() || 0);
+      var hay = Math.min(cap, Math.max(0, Number($tr.data('cap-recaudado') || 0))) +
+        Math.min(inte, Math.max(0, Number($tr.data('int-recaudado') || 0) - Number($tr.find('.fac-prev').val() || 0)));
+      if (!$a.data('tocado')) $a.val(hay.toFixed(2));
+      if (cap + inte - hay >= 1) fac.parcial = true;
+      var queda = cap + inte - Number($a.val() || 0);
+      $tr.find('.fac-queda').text(queda >= 1 ? 'quedan $' + fmt.format(Math.round(queda)) + ' por cobrar' : '');
+    });
+    $('.fac-parcial').toggle(esParcial());
+  }
   function totalFac() {
     var t = 0;
+    pintarParcial();
     $('#m-fac-filas tr').each(function () {
       var v = Number($(this).find('.fac-cap').val() || 0) + Number($(this).find('.fac-int').val() || 0);
       $(this).find('.fac-tot').html(money(v)); t += v;
     });
     var resto = $('#m-fac-tipo').val() === 'informativa' ? 3 : 1;  // número, cuenta y ¿ya cruzado? solo en informativas
     var antes = 1 + $('#m-fac-filas tr:first').find('.fac-col-cap, .fac-col-prev, .fac-col-int').filter(function () { return this.style.display !== 'none'; }).length;
-    $('#m-fac-foot').html('<tr><td colspan="' + antes + '"><strong>Total a facturar</strong></td><td class="num"><strong>' + money(t) + '</strong></td><td colspan="' + resto + '"></td></tr>');
+    $('#m-fac-foot').html('<tr><td colspan="' + antes + '"><strong>Total a facturar</strong></td><td class="num"><strong>' + money(t) + '</strong></td><td colspan="' + (resto + (esParcial() ? 1 : 0)) + '"></td></tr>');
     $('.fac-info').toggle($('#m-fac-tipo').val() === 'informativa');
   }
   $('#m-fac-tipo, #m-fac-empresa, #m-fac-concepto').on('change', pintarFilasFac);
-  $('#m-fac-filas').on('input', '.fac-cap, .fac-int', totalFac);
+  $('#m-fac-filas').on('input', '.fac-abono', function () { $(this).data('tocado', this.value !== ''); });
+  $('#m-fac-filas').on('input', '.fac-cap, .fac-int, .fac-abono', totalFac);
   // Intereses ya facturados antes: lo que queda por facturar es lo recaudado menos eso.
   $('#m-fac-filas').on('input', '.fac-prev', function () {
     var $tr = $(this).closest('tr');
@@ -2217,6 +2244,7 @@
       var t = { identificacion: String($(this).data('ident')), nombre: String($(this).data('nombre') || ''),
         valor_venta: $(this).find('.fac-cap').val(), valor_intereses: $(this).find('.fac-int').val(),
         intereses_previos: $(this).find('.fac-prev').val() || 0,
+        valor_cruce: esParcial() && $(this).find('.fac-cta').val() ? Number($(this).find('.fac-abono').val() || 0) : null,
         numero: $(this).find('.fac-num').val(), cruce_cuenta: $(this).find('.fac-cta').val(), cruce_cuenta_nombre: $o.data('nombre') || '',
         ya_cruzado: $(this).find('.fac-ya').is(':checked') };
       // Un titular en 0 no se factura (p. ej. la factura salió completa a nombre de uno solo de los titulares).
@@ -2232,6 +2260,9 @@
     if (tipo === 'alegra' && !(costoValor() > 0)) notas.push('• Sin costo del inmueble: no se registrará el asiento de costo.');
     else if (tipo === 'alegra' && titulares.length > 1) notas.push('• El costo de $' + fmt.format(costoValor()) + ' se reparte en partes iguales entre los '
       + titulares.length + ' titulares: $' + fmt.format(Math.floor(costoValor() / titulares.length)) + ' cada uno, un asiento por factura.');
+    var cobrar = titulares.reduce(function (a, t) { return a + (t.valor_cruce === null ? 0 : Number(t.valor_venta || 0) + Number(t.valor_intereses || 0) - t.valor_cruce); }, 0);
+    if (cobrar >= 1) notas.push('• Quedan $' + fmt.format(Math.round(cobrar)) + ' por cobrar en la factura' +
+      ($('#m-fac-vence').val() ? ', con vencimiento ' + $('#m-fac-vence').val().split('-').reverse().join('/') : '') + '.');
     var corte = titulares.some(function (t) { return t.cruce_cuenta && !t.ya_cruzado; }) ? textoCorte($('#m-fac-fecha').val()) : '';
     if (corte) notas.push('• ' + corte);
     var msg = (tipo === 'alegra'
@@ -2242,7 +2273,7 @@
     if ($b.prop('disabled')) return;  // doble clic
     var datos = { tipo: tipo, empresa: $('#m-fac-empresa').val(), proyecto: fac.proyecto, negocio_ref: fac.ref,
       concepto: $('#m-fac-concepto').val(), fecha: $('#m-fac-fecha').val(), nota: $('#m-fac-nota').val(), titulares: titulares,
-      costo: tipo === 'alegra' ? costoValor() : 0 };
+      vencimiento: esParcial() ? $('#m-fac-vence').val() : '', costo: tipo === 'alegra' ? costoValor() : 0 };
     var txtBoton = $b.text(), ref = fac.ref;
     function informar(fs) {
       var fallos = [];
@@ -2277,7 +2308,7 @@
   });
   // Envía a Alegra los pasos pendientes de cada factura, uno por petición y en orden (factura → costo → cruce),
   // esperando la respuesta de cada uno. Se detiene en el primer paso que falle de cada factura.
-  var PASO_TXT = { enviar: 'factura', costo: 'costo', cruzar: 'cruce', autorrenta: 'autorretención' };
+  var PASO_TXT = { enviar: 'factura', costo: 'costo', cruzar: 'cruce', abonar: 'recibos nuevos', autorrenta: 'autorretención' };
   function progreso(txt) { $('#m-progreso').toggle(!!txt).html(txt ? '<i class="fas fa-spinner fa-spin mr-1"></i>' + esc(txt) : ''); }
   function completarFacturas(lista, alTerminar) {
     var cola = lista.slice(), finales = [], hechos = {};
@@ -2460,12 +2491,25 @@
     }
     // 3. Cruce del anticipo (RC)
     var tr = 'Cruce del anticipo' + (f.cruce_cuenta ? ' (' + esc(f.cruce_cuenta) + ')' : '');
-    if (f.cruce_estado === 'no_aplica') h += li('off', 'fa-minus-circle', 'Sin cruce');
+    if (f.parcial && Number(f.valor_cruce)) tr += ' por ' + fmt.format(Number(f.valor_cruce));
+    if (f.cruce_estado === 'no_aplica') h += li('off', 'fa-minus-circle', f.parcial ? 'Sin anticipo que cruzar' : 'Sin cruce');
     else if (f.paso_en_curso === 'cruce') h += li('wait', 'fa-clock', enviando);
     else if (f.cruce_estado === 'registrado') h += li('ok', 'fa-check-circle', tr + ' registrado');
     else if (!emitida) h += li('off', 'fa-circle', tr + ' · espera la factura');
     else if (f.error_cruce) h += li('bad', 'fa-times-circle', tr + ' no registrado', f.error_cruce, btn('cruzar', 'Reintentar cruce') + btnEnlace(f.error_cruce, f.empresa));
     else h += li('wait', 'fa-circle', tr + ' pendiente', '', btn('cruzar', 'Registrar cruce'));
+    // Factura con saldo: los recibos que le van abonando y cuánto le falta.
+    if (f.parcial && emitida) {
+      (f.abonos || []).forEach(function (a) {
+        var t = 'Recibo ' + esc(a.recibo) + (Number(a.valor) ? ' · ' + fmt.format(Number(a.valor)) : '');
+        if (a.estado === 'registrado') h += li('ok', 'fa-check-circle', t + ' abonado');
+        else if (a.estado === 'omitido') h += li('off', 'fa-minus-circle', t + ' no se abona', a.nota);
+        else if (a.error) h += li('bad', 'fa-times-circle', t + ' sin abonar', a.error, btn('abonar', 'Reintentar'));
+        else h += li('wait', 'fa-circle', t + ' por abonar', '', btn('abonar', 'Abonar'));
+      });
+      if (Number(f.saldo) > 0) h += li('off', 'fa-circle', 'Por cobrar ' + fmt.format(Number(f.saldo)) +
+        (f.vencimiento ? ' · vence ' + fechaCorta(f.vencimiento) : ''));
+    }
     // 4. Autorretención de renta
     h += autorrenta();
     return '<ul class="ct-pasos">' + h + '</ul>';
@@ -2536,6 +2580,7 @@
     var txt = { emitir: '¿Emitir la factura ante la DIAN? Es un cambio inmediato en producción.',
                 costo: '¿Registrar en Alegra el asiento de costo (costo de venta contra inventario)?\nAntes de crearlo se verifica que no exista ya.',
                 cruzar: '¿Registrar en Alegra el comprobante de cruce del anticipo?\nAntes de crearlo se verifica que no exista ya.',
+                abonar: '¿Abonarle a esta factura los recibos que ya están en Alegra?\nAntes se mira el saldo que tiene allá. Si el recibo falló, revisa primero el motivo que aparece al lado.',
                 reintentar: '¿Reintentar solo la factura en Alegra?\nAntes de crearla se busca si quedó creada en el intento anterior; si está, se enlaza sin crear otra.',
                 enviar: '¿Enviar la factura a Alegra?\nAntes de crearla se busca si ya existe; si está, se enlaza sin crear otra.',
                 verificar: '¿Consultar la factura en Alegra?\nSi allá está anulada (o el borrador se eliminó), el registro se anula aquí y deja de contar.',
