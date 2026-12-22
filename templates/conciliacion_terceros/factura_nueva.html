@@ -40,7 +40,7 @@
     <a href="{% url 'conciliacion-terceros-facturas' %}" class="btn btn-sm btn-outline-secondary">Cambiar de negocio</a>
   </div>
   <small class="text-muted">
-    Recaudado ${{ negocio.total|floatformat:0|intcomma }} entre {{ titulares|length }} titular(es) ·
+    Recaudado ${{ negocio.total|floatformat:0|intcomma }}{% if pago.precio %} (capital ${{ pago.capital|floatformat:0|intcomma }} de ${{ pago.precio|floatformat:0|intcomma }} + intereses ${{ pago.intereses|floatformat:0|intcomma }}){% endif %} entre {{ titulares|length }} titular(es) ·
     conciliación al {{ conciliacion.fecha_corte|date:"d/m/Y" }}
   </small>
 
@@ -67,16 +67,18 @@
 
   <!-- ================= PASO 2 ================= -->
   <div id="paso2">
+    <div id="fn-pago" class="small"></div>
     <div class="fn-bloque">
       <h6>¿Qué se factura?</h6>
       <div class="table-responsive">
         <table class="table table-sm fn-tabla mb-1">
-          <thead class="thead-light"><tr><th>Titular</th><th class="num">Capital</th><th class="num">Intereses</th><th class="num">Total</th><th class="num fn-parcial" style="display:none">Se cruza del anticipo</th><th class="fn-informativa">N.º de factura</th></tr></thead>
+          <thead class="thead-light"><tr><th>Titular</th><th class="num">Capital</th><th class="num fn-conprev" style="display:none">Intereses ya facturados</th><th class="num">Intereses</th><th class="num">Total</th><th class="num fn-parcial" style="display:none">Se cruza del anticipo</th><th class="fn-informativa">N.º de factura</th></tr></thead>
           <tbody>
             {% for t in titulares %}
             <tr data-ident="{{ t.identificacion }}">
               <td><strong>{{ t.identificacion }}</strong><br><small class="text-muted">{{ t.nombre }}</small></td>
               <td class="num"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fn-cap" value="{{ t.capital }}" aria-label="Capital de {{ t.identificacion }}"></td>
+              <td class="num fn-conprev" style="display:none"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fn-prev" value="0" aria-label="Intereses ya facturados antes de {{ t.identificacion }}"></td>
               <td class="num"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fn-int" value="{{ t.intereses }}" aria-label="Intereses de {{ t.identificacion }}"></td>
               <td class="num fn-tot"></td>
               <td class="num fn-parcial" style="display:none"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fn-abono d-inline-block" aria-label="Cuánto se cruza del anticipo de {{ t.identificacion }}"><br><small class="text-muted fn-queda"></small></td>
@@ -84,7 +86,7 @@
             </tr>
             {% endfor %}
           </tbody>
-          <tfoot><tr><th colspan="3">Total a facturar</th><th class="num" id="fn-total"></th><th class="num fn-parcial" style="display:none"></th><th class="fn-informativa"></th></tr></tfoot>
+          <tfoot><tr><th colspan="3">Total a facturar</th><th class="fn-conprev" style="display:none"></th><th class="num" id="fn-total"></th><th class="num fn-parcial" style="display:none"></th><th class="fn-informativa"></th></tr></tfoot>
         </table>
       </div>
       <div class="fn-parcial form-inline small mb-2" style="display:none">
@@ -189,6 +191,9 @@
     costo_cuenta: "{{ cfg.cuenta_costo_codigo|default:''|escapejs }}",
     inventario: "{{ cfg.cuenta_inventario_codigo|default:''|escapejs }}"
   };
+  // Cómo va el pago del negocio. Solo se avisa si el cliente aún debe capital.
+  var PAGO = { precio: Number("{{ pago.precio|default:0|unlocalize }}") || 0, capital: Number("{{ pago.capital|unlocalize }}") || 0, falta: Number("{{ pago.falta|unlocalize }}") || 0 };
+  var YA_FACTURADO = {% if previas %}true{% else %}false{% endif %};
   var fmt = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
   function money(v) { return '$' + fmt.format(Math.round(Number(v || 0))); }
@@ -205,7 +210,7 @@
     filasValores().each(function () {
       var $tr = $(this), t = porIdent($tr.data('ident')), $a = $tr.find('.fn-abono');
       var cap = Number($tr.find('.fn-cap').val()) || 0, inte = Number($tr.find('.fn-int').val()) || 0;
-      var hay = Math.min(cap, Math.max(0, Number(t.capital) || 0)) + Math.min(inte, Math.max(0, Number(t.intereses) || 0));
+      var hay = Math.min(cap, Math.max(0, Number(t.capital) || 0)) + Math.min(inte, Math.max(0, (Number(t.intereses) || 0) - (Number($tr.find('.fn-prev').val()) || 0)));
       if (!$a.data('tocado')) $a.val(hay.toFixed(2));
       if (cap + inte - hay >= 1) parcial = true;
       var queda = cap + inte - (Number($a.val()) || 0);
@@ -214,6 +219,58 @@
     parcial = parcial && tipo() === 'alegra';
     $('.fn-parcial').toggle(parcial);
   }
+  // Los intereses recaudados que no están en la contabilidad, cuando el saldo del titular es de este solo negocio y cubre
+  // todo el capital: normalmente son los que ya se facturaron antes.
+  function interesesFuera(t) {
+    if (Math.abs((Number(t.andina) || 0) - (Number(t.total) || 0)) > 1) return 0;
+    var fuera = (Number(t.total) || 0) - (Number(t.contable) || 0), inte = Number(t.intereses) || 0;
+    return fuera >= 1000 && fuera <= inte + 1 ? Math.min(fuera, inte) : 0;
+  }
+  function cruceDeMas() {
+    return filasValores().map(function () {
+      var $tr = $(this), t = porIdent($tr.data('ident')), $av = $('#fn-avanzado tbody tr[data-ident="' + t.identificacion + '"]'), cta = $av.find('.fn-cta').val();
+      if (!cta || $av.find('.fn-ya').is(':checked')) return null;
+      var cruza = parcial ? Number($tr.find('.fn-abono').val()) || 0 : (Number($tr.find('.fn-cap').val()) || 0) + (Number($tr.find('.fn-int').val()) || 0);
+      var c = (t.cuentas || []).filter(function (x) { return x.cuenta === cta; })[0], saldo = c ? Number(c.saldo) || 0 : 0;
+      return cruza - saldo >= 1000 ? 'Se cruzarían ' + money(cruza) + ' de ' + t.identificacion + ', pero su cuenta ' + cta + ' solo tiene ' + money(saldo) +
+        ': quedaría volteada en ' + money(cruza - saldo) + '.' : null;
+    }).get();
+  }
+  function textoDeuda() { return 'Lleva ' + money(PAGO.capital) + ' de ' + money(PAGO.precio) + ' de capital: faltan ' + money(PAGO.falta); }
+  function pintarPago() {
+    var h = '', cap = 0, prev = 0, fuera = 0;
+    filasValores().each(function () { cap += Number($(this).find('.fn-cap').val()) || 0; prev += Number($(this).find('.fn-prev').val()) || 0; });
+    TITULARES.forEach(function (t) { fuera += interesesFuera(t); });
+    if (PAGO.falta) {
+      h += '<div class="alert alert-warning py-2 mb-2"><strong>Este cliente aún no termina de pagar.</strong> ' + textoDeuda() + '.' +
+        (!YA_FACTURADO && tipo() === 'alegra' && cap < PAGO.precio - 1
+          ? ' <button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="fn-completo">Facturar el valor completo y dejar ese saldo por cobrar</button>' : '') + '</div>';
+    }
+    if (fuera && prev < 1) {
+      h += '<div class="alert alert-warning py-2 mb-2">Hay ' + money(fuera) + ' de intereses recaudados que <strong>no están en la contabilidad</strong>. Si ya se facturaron antes, no se facturan de nuevo. ' +
+        '<button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="fn-descontar">Ya se facturaron: descontarlos</button></div>';
+    }
+    h += cruceDeMas().map(function (x) { return '<div class="text-danger mb-2"><i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>' + esc(x) + '</div>'; }).join('');
+    $('#fn-pago').html(h);
+    $('.fn-conprev').toggle(prev > 0 || $('#paso2').data('conprev') === true);
+  }
+  $('#fn-pago').on('click', '#fn-completo', function () {
+    var $c = filasValores().find('.fn-cap'), k = $c.length, parte = Math.floor(PAGO.precio * 100 / k) / 100;
+    $c.each(function (i) { $(this).val((i ? parte : PAGO.precio - parte * (k - 1)).toFixed(2)); });  // los centavos, al primero
+    pintarTotales();
+  });
+  function ponerPrevios($tr, v) {
+    var inte = Number(porIdent($tr.data('ident')).intereses) || 0;
+    $tr.find('.fn-int').val(Math.max(0, inte - v).toFixed(2));
+  }
+  $('#fn-pago').on('click', '#fn-descontar', function () {
+    $('#paso2').data('conprev', true);
+    filasValores().each(function () {
+      var v = interesesFuera(porIdent($(this).data('ident')));
+      $(this).find('.fn-prev').val(v.toFixed(2)); ponerPrevios($(this), v);
+    });
+    pintarTotales();
+  });
   function pintarTotales() {
     var total = 0;
     filasValores().each(function () {
@@ -222,6 +279,7 @@
       total += t;
     });
     pintarParcial();
+    pintarPago();
     $('#fn-total').text(money(total));
     pintarTexto(total);
     return total;
@@ -335,7 +393,8 @@
     pintarSemaforo(); pintarTotales();
   });
   $('#paso2').on('input', '.fn-abono', function () { $(this).data('tocado', this.value !== ''); });
-  $('#paso2').on('input', '.fn-cap, .fn-int, .fn-abono, #fn-costo', pintarTotales);
+  $('#paso2').on('input', '.fn-prev', function () { ponerPrevios($(this).closest('tr'), Number(this.value) || 0); });
+  $('#paso2').on('input', '.fn-cap, .fn-prev, .fn-int, .fn-abono, #fn-costo', pintarTotales);
   $('#fn-avanzado').on('change', '.fn-cta', pintarTotales);
 
   // ---- paso 3 ----
@@ -344,11 +403,12 @@
     filasValores().each(function () {
       var ident = String($(this).data('ident')), t = porIdent(ident);
       var cap = Number($(this).find('.fn-cap').val()) || 0, inte = Number($(this).find('.fn-int').val()) || 0;
-      if (cap + inte <= 0) return;
+      var prev = Number($(this).find('.fn-prev').val()) || 0;
+      if (cap + inte + prev <= 0) return;
       var $av = $('#fn-avanzado tbody tr[data-ident="' + ident + '"]');
       var cta = $av.find('.fn-cta').val() || '';
       var c = CATALOGO.filter(function (x) { return x.cuenta === cta; })[0] || {};
-      titulares.push({ identificacion: ident, nombre: t.nombre || '', valor_venta: cap, valor_intereses: inte,
+      titulares.push({ identificacion: ident, nombre: t.nombre || '', valor_venta: cap, valor_intereses: inte, intereses_previos: prev,
                        valor_cruce: parcial && cta ? Number($(this).find('.fn-abono').val()) || 0 : null,
                        numero: $(this).find('.fn-num').val() || '', cruce_cuenta: cta,
                        cruce_cuenta_nombre: c.cuenta_nombre || '', ya_cruzado: $av.find('.fn-ya').is(':checked') });
@@ -369,6 +429,11 @@
           ? '; quedan <strong>' + money(t.valor_venta + t.valor_intereses - t.valor_cruce) + '</strong> por cobrar' +
             (d.vencimiento ? ', con vencimiento ' + d.vencimiento.split('-').reverse().join('/') : '') : '') + '.</div>';
     }).join('');
+    var cap = d.titulares.reduce(function (a, t) { return a + t.valor_venta; }, 0), prev = d.titulares.reduce(function (a, t) { return a + t.intereses_previos; }, 0);
+    if (prev) h += '<div>· Se descuentan <strong>' + money(prev) + '</strong> de intereses que ya se habían facturado.</div>';
+    h = (PAGO.falta ? '<div class="alert alert-warning py-2"><strong>Este cliente aún no termina de pagar.</strong> ' + textoDeuda() + '.' +
+          (cap && cap < PAGO.precio - 1 ? ' La factura sale por ' + money(cap) + ' de capital, no por el valor completo.' : '') + '</div>' : '') +
+      cruceDeMas().map(function (x) { return '<div class="alert alert-danger py-2">' + esc(x) + '</div>'; }).join('') + h;
     if (d.tipo === 'alegra') {
       if (d.costo) h += '<div>· Costo de venta <strong>' + money(d.costo) + '</strong> contra el inventario del proyecto, a nombre de la empresa' +
         (d.titulares.length > 1 ? ' (repartido en partes iguales entre las ' + d.titulares.length + ' facturas)' : '') + '.</div>';

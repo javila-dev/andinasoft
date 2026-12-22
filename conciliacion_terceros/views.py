@@ -565,7 +565,10 @@ def detalle(request, pk):
     andina = sum((l.saldo_andina for l in lineas), 0)
     contable = sum((l.saldo_contable for l in lineas), 0)
     manuales = _ajustes_manuales(conc)
+    precios = engine.precios({(n.get('proyecto'), n.get('ref')) for l in lineas for n in (l.negocios or [])
+                              if n.get('situacion') in ('activa', 'escriturada')})
     return render(request, 'conciliacion_terceros/detalle.html', {
+        'precios': {f'{p}|{r}': str(v) for (p, r), v in precios.items()},
         'conciliacion': conc,
         'falta_confirmar': _falta_confirmar(conc),
         'saldos_manuales': _saldos_manuales_json(conc),
@@ -1021,6 +1024,7 @@ def _negocio_para_facturar(conc, proyecto, ref):
                 return x
         return None
 
+    precio = engine.precios([(proyecto, ref)]).get((proyecto, ref))
     titulares, cuenta_veces = [], defaultdict(int)
     for ident in n['titulares']:
         l = lineas.get(ident)
@@ -1054,7 +1058,10 @@ def _negocio_para_facturar(conc, proyecto, ref):
                for f in FacturaConciliacion.objects.filter(proyecto=proyecto, negocio_ref=ref,
                                                            identificacion__in=n['titulares'])
                .exclude(estado=FacturaConciliacion.ESTADO_ANULADA).order_by('id')]
-    return {'negocio': n, 'titulares': titulares, 'cfg': cfg, 'previas': previas, 'empresa_id': empresa_id}
+    pago = {'precio': precio, 'capital': Decimal(n['capital']),
+            'intereses': sum((Decimal(t['intereses']) for t in titulares), Decimal(0)),
+            'falta': engine.falta_por_pagar(precio, n['capital'], n['estado'])}
+    return {'negocio': n, 'titulares': titulares, 'cfg': cfg, 'previas': previas, 'empresa_id': empresa_id, 'pago': pago}
 
 
 
@@ -1097,7 +1104,9 @@ def facturas_por_facturar(request):
     pagina = Paginator(filas, 50).get_page(request.GET.get('p') or 1)
     nombres = {l.identificacion: l.nombre for l in ConciliacionLinea.objects.filter(
         conciliacion__in=abiertas, identificacion__in={t for n in pagina.object_list for t in n['titulares']})}
+    precios = engine.precios([(n['proyecto'], n['ref']) for n in pagina.object_list])
     for n in pagina.object_list:
+        n['falta'] = engine.falta_por_pagar(precios.get((n['proyecto'], n['ref'])), n['capital'], n['estado'])
         n['nombres'] = [{'identificacion': t, 'nombre': nombres.get(t, '')} for t in n['titulares']]
         # Sin configuración no hay con qué facturar: la fila lo dice en vez de llevar a un asistente a medias.
         n['configurado'] = n['proyecto'] in configurados
@@ -1156,6 +1165,7 @@ def factura_nueva(request):
         'negocio': datos['negocio'],
         'titulares': datos['titulares'],
         'previas': datos['previas'],
+        'pago': datos['pago'],
         'cfg': cfg,
         'faltantes': faltantes,
         'puede_alegra': bool(cfg and cfg.modo == ConfigFacturacion.MODO_ALEGRA and not faltantes),
@@ -1279,7 +1289,7 @@ def facturas_autorrenta_lote(request):
 def _negocios_facturables(conc):
     """Negocios con saldo de la conciliación abierta: [{proyecto, ref, total, titulares, busqueda}].
     Se arma una vez y se guarda en caché: recorrer las líneas en cada tecleo del buscador sería caro."""
-    clave = f'ct:negocios_facturables:{conc.pk}:{conc.updated_at.timestamp() if conc.updated_at else 0}'
+    clave = f'ct:negocios_facturables:v2:{conc.pk}:{conc.updated_at.timestamp() if conc.updated_at else 0}'
     hit = cache.get(clave)
     if hit is not None:
         return hit
@@ -1294,6 +1304,8 @@ def _negocios_facturables(conc):
             titulares = [str(t) for t in (n.get('titulares') or [])]
             esc = n.get('escritura') or {}
             out[k] = {'proyecto': k[0], 'ref': k[1], 'total': str(n.get('total_negocio') or 0), 'titulares': titulares,
+                      # La línea trae la parte de un titular, y el reparto es en partes iguales.
+                      'capital': str(Decimal(str(n.get('capital') or 0)) * max(1, len(titulares))), 'estado': n.get('estado') or '',
                       'situacion': n.get('situacion') or '', 'situacion_label': n.get('situacion_label') or '',
                       'escriturada': bool(n.get('situacion') == 'escriturada' or esc.get('completa')),
                       'paso_escritura': esc.get('actual') or '', 'fecha_escritura': esc.get('fecha_escritura') or '',

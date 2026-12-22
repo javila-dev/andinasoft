@@ -98,7 +98,8 @@
             <td>
               {% for t in n.nombres %}<div>{{ t.identificacion }} <span class="text-muted">{{ t.nombre|truncatechars:26 }}</span></div>{% endfor %}
             </td>
-            <td class="num">${{ n.total|floatformat:0|intcomma }}</td>
+            <td class="num">${{ n.total|floatformat:0|intcomma }}
+              {% if n.falta %}<br><small class="text-danger">aún debe ${{ n.falta|floatformat:0|intcomma }} de capital</small>{% endif %}</td>
             <td>{{ n.situacion_label|default:"—" }}</td>
             <td>
               {% if n.escriturada %}<span class="pf-tag">Escriturada</span>{% elif n.paso_escritura %}<span class="pf-tag gris">{{ n.paso_escritura }}</span>{% else %}<span class="text-muted">—</span>{% endif %}

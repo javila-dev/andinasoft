@@ -187,6 +187,36 @@ def snapshot_proyecto(proyecto, corte):
     return negocios
 
 
+REDONDEO_PRECIO = Decimal(1000)  # menos que esto entre el precio y lo pagado son redondeos del plan, no una deuda
+
+
+def precios(negocios):
+    """El precio de venta de cada negocio, que es el capital que el cliente tiene que pagar: {(proyecto, ref): valor}.
+    Se lee en el momento y no en la foto del corte, para que se vea sin volver a calcular la conciliación.
+    `negocios`: pares (proyecto, ref)."""
+    por_proyecto = defaultdict(set)
+    for proyecto, ref in negocios:
+        if str(ref).upper().startswith('ADJ'):
+            por_proyecto[proyecto].add(str(ref))
+    out = {}
+    for proyecto, refs in por_proyecto.items():
+        try:
+            for ref, valor in Adjudicacion.objects.using(proyecto).filter(pk__in=refs).values_list('pk', 'valor'):
+                if valor and valor > 0:
+                    out[(proyecto, str(ref))] = _q(valor)
+        except Exception:
+            logger.exception('No se pudieron leer los precios de %s', proyecto)
+    return out
+
+
+def falta_por_pagar(precio, capital, estado=''):
+    """El capital que el cliente todavía debe del precio. Un negocio marcado «Pagado» no debe nada."""
+    if not precio or (estado or '').strip().lower() == 'pagado':
+        return ZERO
+    falta = Decimal(precio) - Decimal(capital or 0)
+    return falta if falta >= REDONDEO_PRECIO else ZERO
+
+
 def recaudo_negocio(proyecto, ref, hasta):
     """Lo recaudado de un negocio hasta una fecha, con su reparto en capital e intereses. Es lo mismo que calcula
     la foto al corte, pero para un solo negocio y hasta la fecha que se pida: así se puede releer uno después del
@@ -684,8 +714,8 @@ def _observaciones(l, refs, tol, corte, pagador_de):
             obs.append(f'La contabilidad coincide solo con el capital: intereses por {_fmt(l.intereses)} no están en las cuentas (¿facturados?).')
             l.sugerencia = {'regla': 'solo_capital'}
         elif l.capital < l.saldo_contable < l.saldo_andina:
-            pct = ((l.saldo_contable - l.capital) / l.intereses * 100).quantize(Decimal('0.1'))
-            obs.append(f'La contabilidad tiene el capital más el {pct}% de los intereses.')
+            obs.append(f'La contabilidad tiene todo el capital y {_fmt(l.saldo_contable - l.capital)} de los {_fmt(l.intereses)} '
+                       f'de intereses: faltan {_fmt(-l.diferencia)}, que suelen ser intereses ya facturados antes.')
             l.sugerencia = {'regla': 'intereses_parciales'}
 
     sits = {n['situacion'] for n in refs}
