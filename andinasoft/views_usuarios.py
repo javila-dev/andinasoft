@@ -48,6 +48,62 @@ def _asignar_panel_chatwoot(user, activo):
         user.user_permissions.remove(permiso)
 
 
+# Permisos del flujo de GTT que se pueden dar a un usuario sin meterlo en un grupo.
+PERMISOS_GTT = (
+    ('view_gtt', 'Ver los GTT', 'Entrar a la lista. Se agrega solo al dar cualquiera de los otros.'),
+    ('add_gtt', 'Crear GTT', 'Registrar GTT, y editar o eliminar los propios mientras no estén aprobados.'),
+    ('verificar_gtt', 'Verificar GTT', 'Verificar o devolver los pendientes.'),
+    ('aprobar_gtt', 'Aprobar GTT', 'Aprobar o devolver los verificados. Nadie aprueba uno que verificó.'),
+)
+
+
+def _permisos_gtt(user):
+    """Estado de cada permiso de GTT: directo del usuario o heredado de sus grupos."""
+    permisos = {
+        p.codename: p for p in Permission.objects.filter(
+            content_type__app_label='andinasoft', content_type__model='gtt',
+            codename__in=[codename for codename, _, _ in PERMISOS_GTT],
+        )
+    }
+    directos = set(user.user_permissions.values_list('pk', flat=True))
+    filas = []
+    for codename, nombre, ayuda in PERMISOS_GTT:
+        permiso = permisos.get(codename)
+        if permiso is None:
+            continue
+        grupos = list(user.groups.filter(permissions=permiso).order_by('name').values_list('name', flat=True))
+        filas.append({
+            'codename': codename,
+            'nombre': nombre,
+            'ayuda': ayuda,
+            'permiso': permiso,
+            'grupos': grupos,
+            'directo': permiso.pk in directos,
+            'marcado': user.is_superuser or bool(grupos) or permiso.pk in directos,
+            'fijo': user.is_superuser or bool(grupos),
+        })
+    return filas
+
+
+def _guardar_permisos_gtt(user, marcados):
+    """Aplica lo marcado como permisos directos. Lo heredado de un grupo no se toca:
+    su casilla sale bloqueada y no llega en el POST."""
+    if user.is_superuser:
+        return
+    filas = _permisos_gtt(user)
+    marcados = set(marcados)
+    if any(f['codename'] != 'view_gtt' and (f['grupos'] or f['codename'] in marcados) for f in filas):
+        marcados.add('view_gtt')
+    for fila in filas:
+        if fila['fijo']:
+            continue
+        marcado = fila['codename'] in marcados
+        if marcado and not fila['directo']:
+            user.user_permissions.add(fila['permiso'])
+        elif fila['directo'] and not marcado:
+            user.user_permissions.remove(fila['permiso'])
+
+
 def _ensure_profile(user):
     profile, _ = Profiles.objects.get_or_create(
         user=user,
@@ -167,7 +223,7 @@ def usuarios_detalle(request, user_id):
     alcance = UsuarioAccountingAlcance.objects.filter(user=user).first()
 
     tab = (request.GET.get('tab') or request.POST.get('tab') or 'cuenta').strip()
-    if tab not in ('cuenta', 'grupos', 'perfil', 'proyectos', 'alcance'):
+    if tab not in ('cuenta', 'grupos', 'gtt', 'perfil', 'proyectos', 'alcance'):
         tab = 'cuenta'
 
     form_cuenta = UsuarioCuentaForm(
@@ -230,6 +286,11 @@ def usuarios_detalle(request, user_id):
                 messages.success(request, 'Grupos actualizados.')
                 return redirect(f'/configuracion/usuarios/{user.pk}/?tab=grupos')
 
+        elif action == 'gtt':
+            _guardar_permisos_gtt(user, request.POST.getlist('permisos_gtt'))
+            messages.success(request, 'Permisos de GTT actualizados.')
+            return redirect(f'/configuracion/usuarios/{user.pk}/?tab=gtt')
+
         elif action == 'perfil':
             form_perfil = UsuarioPerfilForm(request.POST)
             if form_perfil.is_valid():
@@ -280,6 +341,7 @@ def usuarios_detalle(request, user_id):
         'tab': tab,
         'form_cuenta': form_cuenta,
         'form_grupos': form_grupos,
+        'permisos_gtt': _permisos_gtt(user) if tab == 'gtt' else [],
         'form_perfil': form_perfil,
         'form_proyectos': form_proyectos,
         'form_alcance': form_alcance,

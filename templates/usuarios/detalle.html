@@ -26,6 +26,9 @@
         <a class="nav-link {% if tab == 'grupos' %}active{% endif %}" href="?tab=grupos">Grupos</a>
       </li>
       <li class="nav-item">
+        <a class="nav-link {% if tab == 'gtt' %}active{% endif %}" href="?tab=gtt">GTT</a>
+      </li>
+      <li class="nav-item">
         <a class="nav-link {% if tab == 'perfil' %}active{% endif %}" href="?tab=perfil">Perfil</a>
       </li>
       <li class="nav-item">
@@ -80,6 +83,31 @@
             {% endfor %}
           </div>
           <button type="submit" class="btn btn-primary btn-sm mt-2">Guardar grupos</button>
+        </form>
+
+      {% elif tab == 'gtt' %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="gtt">
+          <input type="hidden" name="tab" value="gtt">
+          <p class="text-muted small">
+            {% if target.is_superuser %}
+              Es superusuario: ya tiene todos los permisos de GTT.
+            {% else %}
+              Permisos de GTT solo para este usuario. Los que ya le da un grupo salen bloqueados y se cambian en <a href="?tab=grupos">Grupos</a>.
+            {% endif %}
+          </p>
+          {% for p in permisos_gtt %}
+            <div class="custom-control custom-checkbox mb-3">
+              <input type="checkbox" name="permisos_gtt" value="{{ p.codename }}" id="gtt_{{ p.codename }}"
+                {% if p.marcado %}checked{% endif %} {% if p.fijo %}disabled{% endif %}>
+              <label class="custom-control-label" for="gtt_{{ p.codename }}">{{ p.nombre }}</label>
+              <small class="form-text text-muted mt-0">{{ p.ayuda }}{% if p.grupos %} <strong>Por grupo: {{ p.grupos|join:", " }}.</strong>{% endif %}</small>
+            </div>
+          {% endfor %}
+          {% if not target.is_superuser %}
+            <button type="submit" class="btn btn-primary btn-sm">Guardar permisos</button>
+          {% endif %}
         </form>
 
       {% elif tab == 'perfil' %}
