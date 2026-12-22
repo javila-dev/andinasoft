@@ -637,6 +637,74 @@ def _parte_costo(f):
     return f' · parte {con_costo.index(f.pk) + 1} de {len(con_costo)}'
 
 
+def puede_poner_costo(f):
+    """Una factura de venta hecha en Alegra a la que todavía se le puede poner o cambiar el costo. Si ya se intentó
+    registrar y falló no se cambia: el asiento pudo quedar en Alegra con el valor anterior."""
+    return (f.tipo == FacturaConciliacion.TIPO_ALEGRA and f.vigente and f.valor_venta > 0
+            and f.costo_estado != FacturaConciliacion.CRUCE_REGISTRADO and not f.error_costo and not f.alegra_costo_journal_id)
+
+
+def facturas_para_costo(f):
+    """Las facturas entre las que se reparte el costo: las del mismo registro (una por titular) si a ninguna se le ha
+    registrado; si no, solo esta."""
+    grupo = [x for x in FacturaConciliacion.objects.select_related('empresa').filter(grupo=f.grupo).order_by('id')
+             if x.vigente and x.valor_venta > 0] if f.grupo else []
+    return grupo if any(x.pk == f.pk for x in grupo) and all(puede_poner_costo(x) for x in grupo) else [f]
+
+
+def _config_costo(f):
+    config = config_de(f.proyecto)
+    if not config or not config.cuenta_costo_id or not config.cuenta_inventario_id:
+        raise FacturacionError(f'Falta configurar la cuenta de costo o la de inventario de {f.proyecto} en Facturación.')
+    return config
+
+
+def costo_previa(f):
+    """Lo que se muestra antes de ponerle el costo a una factura: cuentas, sugerido y entre cuáles se reparte."""
+    if not puede_poner_costo(f):
+        raise FacturacionError('A esta factura ya no se le puede cambiar el costo.')
+    config = _config_costo(f)
+    try:
+        sugerido = costo_sugerido(f.proyecto, f.negocio_ref)
+    except Exception:
+        sugerido = {'inmueble': '', 'area': '0', 'costo_m2': '0', 'sugerido': '0'}
+    fs = facturas_para_costo(f)
+    otras = [x for x in FacturaConciliacion.objects.filter(proyecto=f.proyecto, negocio_ref=f.negocio_ref, costo__gt=0)
+             .exclude(pk__in=[x.pk for x in fs]) if x.vigente]
+    return {
+        **sugerido, 'proyecto': f.proyecto, 'negocio_ref': f.negocio_ref, 'empresa': f.empresa.nombre,
+        'fecha': f.fecha.isoformat(), 'actual': str(sum((x.costo for x in fs), Decimal(0))),
+        'cuentas': [f'{config.cuenta_costo_codigo} {config.cuenta_costo_nombre}'.strip(),
+                    f'{config.cuenta_inventario_codigo} {config.cuenta_inventario_nombre}'.strip()],
+        'facturas': [{'id': x.pk, 'numero': x.numero or f'#{x.pk}', 'nombre': x.nombre,
+                      'emitida': x.estado == FacturaConciliacion.ESTADO_EMITIDA} for x in fs],
+        'ya_con_costo': [{'numero': x.numero or f'#{x.pk}', 'costo': str(x.costo)} for x in otras],
+    }
+
+
+def poner_costo(f, valor):
+    """Le pone el costo del inmueble a una factura que quedó sin él, repartido entre las de sus titulares. Solo lo deja
+    pendiente: el asiento lo manda `registrar_costo`, una factura por petición."""
+    try:
+        valor = Decimal(str(valor)).quantize(CENT)
+    except Exception:
+        raise FacturacionError('El costo del inmueble no es válido.')
+    if not valor.is_finite() or valor <= 0:
+        raise FacturacionError('Escribe el costo del inmueble.')
+    _config_costo(f)
+    with transaction.atomic():
+        fs = facturas_para_costo(f)
+        # Bloqueadas y releídas: otra pestaña pudo estar registrando este mismo costo.
+        fs = list(FacturaConciliacion.objects.select_for_update().filter(pk__in=[x.pk for x in fs]).order_by('id'))
+        if not all(puede_poner_costo(x) and x.paso_en_curso != 'costo' for x in fs):
+            raise FacturacionError('El costo de esta factura ya se registró o se está enviando. Recarga la página.')
+        for x, parte in zip(fs, partes_iguales(valor, len(fs))):
+            x.costo = parte
+            x.costo_estado = FacturaConciliacion.CRUCE_PENDIENTE if parte > 0 else FacturaConciliacion.CRUCE_NO_APLICA
+            x.save(update_fields=['costo', 'costo_estado'])
+    return fs
+
+
 def registrar_costo(f, config):
     """Paso 2: journal de costo de venta (débito costo 6, crédito inventario 15), a nombre de la empresa.
     Con varios titulares el costo del negocio va repartido en partes iguales: una por factura."""

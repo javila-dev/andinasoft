@@ -12,6 +12,7 @@ urlpatterns = [
     path('facturas/nueva', views.factura_nueva, name='conciliacion-terceros-factura-nueva'),
     path('facturas/autorrenta-previa', views.facturas_autorrenta_previa, name='conciliacion-terceros-facturas-autorrenta-previa'),
     path('facturas/autorrenta-lote', views.facturas_autorrenta_lote, name='conciliacion-terceros-facturas-autorrenta-lote'),
+    path('facturas/<int:factura_id>/poner-costo', views.factura_poner_costo, name='conciliacion-terceros-factura-poner-costo'),
     path('facturas/<int:factura_id>/<str:accion>', views.facturas_accion, name='conciliacion-terceros-facturas-accion'),
     path('cuentas-alegra', views.cuentas_alegra, name='conciliacion-terceros-cuentas-alegra'),
     path('contacto-alegra', views.contacto_alegra, name='conciliacion-terceros-contacto-alegra'),

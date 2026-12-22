@@ -156,6 +156,8 @@
               {% if r.f.costo_estado == 'registrado' %}<span class="fc-paso ok">Registrado</span>
               {% elif r.f.costo_estado == 'pendiente' and r.f.costo > 0 %}<span class="fc-paso pend">Pendiente</span>
                 {% if r.puede_pasos %}<button type="button" class="btn btn-link btn-sm p-0 fc-accion" data-accion="costo">registrar</button>{% endif %}
+                {% if r.puede_costo %}<br><small class="text-muted">${{ r.f.costo|floatformat:0|intcomma }}</small> <button type="button" class="btn btn-link btn-sm p-0 fc-costo">cambiar</button>{% endif %}
+              {% elif r.puede_costo %}<span class="text-muted">Sin costo</span><br><button type="button" class="btn btn-link btn-sm p-0 fc-costo">poner costo</button>
               {% else %}<span class="text-muted">—</span>{% endif %}
               {% if r.f.error_costo %}<div class="fc-err" title="{{ r.f.error_costo }}">{{ r.f.error_costo|truncatechars:60 }}</div>{% endif %}
             </td>
@@ -217,6 +219,29 @@
   {% endif %}
 
   <form id="csrf-form">{% csrf_token %}</form>
+</div>
+
+<div class="modal fade" id="m-costo" tabindex="-1" role="dialog" aria-labelledby="m-costo-t">
+  <div class="modal-dialog" role="document">
+    <form class="modal-content" id="m-costo-form">
+      <div class="modal-header py-2">
+        <h6 class="modal-title" id="m-costo-t">Costo del inmueble</h6>
+        <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button>
+      </div>
+      <div class="modal-body">
+        <p class="small mb-2" id="m-costo-de"></p>
+        <label class="small mb-1" for="m-costo-valor">Costo completo del inmueble</label>
+        <input type="text" inputmode="numeric" autocomplete="off" class="form-control text-right" id="m-costo-valor" placeholder="0">
+        <small class="text-muted d-block mb-2" id="m-costo-sug"></small>
+        <div id="m-costo-asiento"></div>
+      </div>
+      <div class="modal-footer py-2">
+        <span class="small text-muted mr-auto" id="m-costo-pie" aria-live="polite"></span>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-dismiss="modal">Cancelar</button>
+        <button type="submit" class="btn btn-sm btn-primary" id="m-costo-ok" disabled>Guardar y enviar a Alegra</button>
+      </div>
+    </form>
+  </div>
 </div>
 
 <div class="modal fade" id="m-aut" tabindex="-1" role="dialog" aria-labelledby="m-aut-t">
@@ -285,6 +310,69 @@
         $b.prop('disabled', false).text(acc === 'emitir' ? 'emitir' : 'registrar');
       });
   }
+
+  // --- ponerle el costo a una factura que se registró sin él ---
+  var URL_COSTO = "{% url 'conciliacion-terceros-factura-poner-costo' 0 %}".replace('/0/', '/__ID__/');
+  var costo = null;
+  function costoEscrito() { return Number($('#m-costo-valor').val().replace(/\D/g, '')) || 0; }
+  function pintarCosto() {
+    if (!costo) return;
+    var v = costoEscrito(), n = costo.facturas.length, envia = costo.facturas.some(function (f) { return f.emitida; });
+    $('#m-costo-valor').val(v ? fmt.format(v) : '');
+    $('#m-costo-ok').prop('disabled', !v).text(envia ? 'Guardar y enviar a Alegra' : 'Guardar');
+    $('#m-costo-asiento').html(!v ? '' : filaPartidas({ partidas: [
+        { cuenta: costo.cuentas[0], nombre: '', debito: v, credito: 0 }, { cuenta: costo.cuentas[1], nombre: '', debito: 0, credito: v }] }) +
+      '<p class="small text-muted mb-0">A nombre de ' + esc(costo.empresa) + ', con la fecha de la factura (' + fechaCorta(costo.fecha) + ').' +
+      (n > 1 ? ' Se reparte en partes iguales, un asiento por factura: ' + costo.facturas.map(function (f) { return esc(f.numero); }).join(', ') + '.' : '') +
+      (envia ? '' : ' Se envía cuando la factura esté emitida.') + '</p>');
+  }
+  $('.fc-tabla').on('click', '.fc-costo', function () {
+    var id = $(this).closest('tr').data('id'), $b = $(this).prop('disabled', true);
+    costo = null;
+    $.getJSON(URL_COSTO.replace('__ID__', id)).done(function (r) {
+      costo = r; costo.id = id;
+      var m2 = Number(r.costo_m2), sug = Math.round(Number(r.sugerido));
+      $('#m-costo-de').html('<strong>' + esc(r.proyecto) + ' · ' + esc(r.negocio_ref) + '</strong> · factura ' +
+        r.facturas.map(function (f) { return esc(f.numero) + ' de ' + esc(f.nombre); }).join(', ') +
+        (r.ya_con_costo.length ? '<br><span class="text-danger">Este negocio ya tiene costo en ' + r.ya_con_costo.map(function (f) {
+          return esc(f.numero) + ' ($' + fmt.format(Math.round(Number(f.costo))) + ')'; }).join(', ') + '. Revisa que no lo dupliques.</span>' : ''));
+      $('#m-costo-sug').text(sug ? 'Sugerido: lote ' + r.inmueble + ' de ' + fmt.format(Number(r.area)) + ' m² × $' + fmt.format(m2) + ' = $' + fmt.format(sug) + '.'
+        : 'El proyecto no tiene costo por m² configurado: escríbelo.');
+      var v = Math.round(Number(r.actual)) || (r.ya_con_costo.length ? 0 : sug);
+      $('#m-costo-valor').val(v || ''); $('#m-costo-pie').text('');
+      pintarCosto();
+      $('#m-costo').modal('show');
+    }).fail(function (x) { alert((x.responseJSON && x.responseJSON.detail) || 'No se pudo abrir el costo.'); })
+      .always(function () { $b.prop('disabled', false); });
+  });
+  $('#m-costo').on('shown.bs.modal', function () { $('#m-costo-valor').trigger('focus'); });
+  $('#m-costo-valor').on('input', pintarCosto);
+  $('#m-costo-form').on('submit', function (e) {
+    e.preventDefault();
+    if (!costo || !costoEscrito() || $('#m-costo-ok').prop('disabled')) return;
+    $('#m-costo-ok').prop('disabled', true); $('#m-costo-pie').text('guardando…');
+    $.ajax({ url: URL_COSTO.replace('__ID__', costo.id), method: 'POST', headers: { 'X-CSRFToken': TOKEN }, contentType: 'application/json',
+             data: JSON.stringify({ costo: costoEscrito() }) })
+      .fail(function (x) {
+        $('#m-costo-pie').text(''); $('#m-costo-ok').prop('disabled', false);
+        alert((x.responseJSON && x.responseJSON.detail) || 'No se pudo guardar el costo.');
+      })
+      .done(function (r) {
+        var cola = r.facturas.filter(function (f) { return f.enviar; }), fallos = [];
+        (function siguiente() {
+          var f = cola.shift();
+          if (!f) {
+            if (fallos.length) alert('El costo quedó guardado, pero no se registró en Alegra:\n' + fallos.join('\n') + '\nPuedes reintentarlo con «registrar».');
+            location.reload(); return;
+          }
+          $('#m-costo-pie').text('enviando ' + f.numero + '…');
+          $.ajax({ url: URL_ACC.replace('__ID__', f.id).replace('__ACC__', 'costo'), method: 'POST', headers: { 'X-CSRFToken': TOKEN } })
+            .done(function (x) { if (x.factura && x.factura.error_costo) fallos.push(f.numero + ': ' + x.factura.error_costo); })
+            .fail(function (x) { fallos.push(f.numero + ': ' + ((x.responseJSON && x.responseJSON.detail) || 'sin respuesta')); })
+            .always(siguiente);
+        })();
+      });
+  });
 
   // --- previsualización del asiento de autorretención ---
   // La tarifa se guarda con tres decimales (1.100) y las fechas en ISO: se muestran como las escribe la gente.

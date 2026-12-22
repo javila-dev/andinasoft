@@ -843,6 +843,7 @@ def _fila_factura(f, cfgs_emp):
         'tarifa': cfg_emp.autorrenta_tarifa if cfg_emp else 0,
         # El cruce y el costo solo se pueden mandar desde aquí si la factura está emitida en Alegra.
         'puede_pasos': f.tipo == FacturaConciliacion.TIPO_ALEGRA and f.estado == FacturaConciliacion.ESTADO_EMITIDA,
+        'puede_costo': facturacion.puede_poner_costo(f),
     }
 
 
@@ -1203,6 +1204,26 @@ def facturas_accion(request, factura_id, accion):
         'cruce_estado': f.cruce_estado, 'error_cruce': f.error_cruce,
         'siguiente': facturacion.siguiente_paso(f, cfg_emp),
     }})
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def factura_poner_costo(request, factura_id):
+    """El costo del inmueble de una factura que se registró sin él. GET: cómo quedaría. POST: lo guarda y dice a qué
+    facturas les quedó pendiente; la pantalla manda después cada asiento con la acción «costo»."""
+    _guard(request)
+    f = get_object_or_404(FacturaConciliacion.objects.select_related('empresa'), pk=factura_id)
+    try:
+        if request.method == 'GET':
+            return JsonResponse({'ok': True, **facturacion.costo_previa(f)})
+        fs = facturacion.poner_costo(f, json.loads(request.body or '{}').get('costo'))
+    except facturacion.FacturacionError as exc:
+        return JsonResponse({'detail': str(exc)}, status=400)
+    except (ValueError, AttributeError):
+        return JsonResponse({'detail': 'JSON inválido.'}, status=400)
+    return JsonResponse({'ok': True, 'facturas': [
+        {'id': x.pk, 'numero': x.numero or f'#{x.pk}', 'costo': str(x.costo),
+         'enviar': x.costo > 0 and x.estado == FacturaConciliacion.ESTADO_EMITIDA} for x in fs]})
 
 
 @login_required
