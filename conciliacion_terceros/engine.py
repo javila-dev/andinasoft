@@ -571,6 +571,7 @@ def calcular(conciliacion, usar_cache=False):
     for ident in set(contable) | set(facturas) | {t for t, ns in por_tercero.items() if any(_suma(n) and n['total'] for n in ns)}:
         refs = por_tercero.get(ident, [])
         lado_a, esperado, capital, intereses = [], ZERO, ZERO, ZERO
+        por_facturar = {}  # por negocio: [intereses, lo recaudado que Andinasoft no repartió en cuotas]
         for n in refs:
             p = partes[id(n)]
             valor = p['total'][ident]
@@ -579,6 +580,8 @@ def calcular(conciliacion, usar_cache=False):
                 esperado += valor
                 capital += p['capital'][ident]
                 intereses += p['intereses'][ident]
+                por_facturar[(n['proyecto'], str(n['ref']))] = [
+                    p['intereses'][ident], valor - p['capital'][ident] - p['intereses'][ident]]
             lado_a.append({
                 'proyecto': n['proyecto'], 'ref': n['ref'], 'situacion': n['situacion'], 'situacion_label': SIT_LABEL.get(n['situacion'], n['situacion']),
                 'estado': n['estado'], 'origen': n['origen'], 'fecha_desistimiento': n['fecha_desistimiento'],
@@ -596,9 +599,17 @@ def calcular(conciliacion, usar_cache=False):
             cap_fac = fac.valor_cruce - int_fac + fac.abonos_corte
             facturado = cap_fac + int_fac + fac.intereses_previos
             por_cobrar = fac.total - cap_fac - int_fac - fac.pagado_fuera if fac.es_parcial else ZERO
+            # Lo facturado por encima de los intereses sale primero de lo que Andinasoft no repartió en cuotas: así
+            # no aparecen intereses en negativo que nadie facturó de más.
+            int_total, resta = int_fac + fac.intereses_previos, por_facturar.get((fac.proyecto, str(fac.negocio_ref)))
+            if resta:
+                sin_repartir = min(max(int_total - max(resta[0], ZERO), ZERO), max(resta[1], ZERO))
+                int_total -= sin_repartir
+                resta[0] -= int_total
+                resta[1] -= sin_repartir
             esperado -= facturado
             capital -= cap_fac
-            intereses -= int_fac + fac.intereses_previos
+            intereses -= int_total
             lado_a.append({
                 'proyecto': fac.proyecto,
                 'ref': f'Factura {fac.numero or "(sin número)"}' + (' + intereses facturados antes' if fac.intereses_previos else '')
@@ -608,7 +619,7 @@ def calcular(conciliacion, usar_cache=False):
                 'situacion': 'factura',
                 'situacion_label': 'Facturado', 'estado': fac.get_estado_display(), 'origen': fac.get_tipo_display(),
                 'fecha_desistimiento': '', 'titulares': [ident], 'total_negocio': str(-facturado), 'valor': str(-facturado),
-                'suma': True, 'capital': str(-cap_fac), 'intereses': str(-(int_fac + fac.intereses_previos)),
+                'suma': True, 'capital': str(-cap_fac), 'intereses': str(-int_total),
                 'facturado': str(fac.total + fac.intereses_previos), 'por_cobrar': str(por_cobrar),
                 'intereses_previos': str(fac.intereses_previos), 'no_radicado': '0',
                 'pagadores': [], 'cesiones': [], 'factura_id': fac.pk, 'negocio_ref': fac.negocio_ref,

@@ -490,7 +490,8 @@ def _factura_json(f, inc=None):
         'proyecto': f.proyecto, 'negocio_ref': f.negocio_ref, 'identificacion': f.identificacion, 'concepto': f.concepto,
         'concepto_label': f.get_concepto_display(), 'fecha': f.fecha.isoformat(), 'numero': f.numero,
         'valor_venta': str(f.valor_venta), 'valor_intereses': str(f.valor_intereses), 'total': str(f.total),
-        'intereses_previos': str(f.intereses_previos),
+        'intereses_previos': str(f.intereses_previos), 'vigente': f.vigente,
+        'previos_corregido': (((f.respuesta or {}).get('previos_corregidos') or [None])[-1]),
         'parcial': f.es_parcial, 'valor_cruce': str(f.valor_cruce), 'abonado': str(f.abonado), 'saldo': str(f.saldo),
         'vencimiento': f.vencimiento.isoformat() if f.vencimiento else '',
         'abonos': [_abono_json(a) for a in f.abonos.all()] if f.es_parcial else [],
@@ -1498,6 +1499,12 @@ def factura_accion(request, pk, factura_id, accion):
             mensaje = _abonar(f)
         elif accion == 'autorrenta':
             facturacion.registrar_autorrenta(f)
+        elif accion == 'previos':
+            try:
+                valor = json.loads(request.body or '{}').get('valor')
+            except (ValueError, AttributeError):
+                return JsonResponse({'detail': 'JSON inválido.'}, status=400)
+            facturacion.corregir_previos(f, valor, request.user)
         elif accion in ('enviar', 'reintentar'):
             if f.tipo != FacturaConciliacion.TIPO_ALEGRA or f.estado not in (FacturaConciliacion.ESTADO_ERROR, FacturaConciliacion.ESTADO_PENDIENTE):
                 raise facturacion.FacturacionError('Solo se envía una factura de Alegra que no alcanzó a crearse.')

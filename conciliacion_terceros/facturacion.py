@@ -24,7 +24,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from andinasoft.models import empresas
-from conciliacion_terceros.models import Conciliacion, ConfigEmpresa, ConfigFacturacion, FacturaConciliacion
+from conciliacion_terceros.models import (Conciliacion, ConciliacionLinea, ConfigEmpresa, ConfigFacturacion,
+                                          FacturaConciliacion)
 
 logger = logging.getLogger(__name__)
 CENT = Decimal('0.01')
@@ -1045,6 +1046,41 @@ def verificar_anulacion(f, user):
     if abonados:
         extra += f' También los de los recibos abonados: {", ".join(abonados)}.'
     return True, f'La factura {f.numero} está {marca["motivo"]}: el registro quedó anulado aquí y deja de contar.{extra}'
+
+
+def corregir_previos(f, valor, user):
+    """Corrige los intereses que ya se habían facturado antes de la conciliación. Solo cambia lo que espera
+    Andinasoft: no toca la factura, el cruce ni nada en Alegra."""
+    try:
+        nuevo = Decimal(str(valor).strip()).quantize(CENT)
+    except Exception:
+        raise FacturacionError('Escribe el valor de los intereses ya facturados.')
+    if not nuevo.is_finite() or nuevo < 0:
+        raise FacturacionError('El valor no puede ser negativo.')
+    with transaction.atomic():
+        f = FacturaConciliacion.objects.select_for_update().select_related('conciliacion').get(pk=f.pk)
+        if not f.vigente:
+            raise FacturacionError('Esta factura no está contando en la conciliación: no hay nada que corregir.')
+        antes = f.intereses_previos
+        if nuevo == antes:
+            raise FacturacionError('Ese es el valor que ya tiene.')
+        # No se puede descontar más de lo que el titular tiene recaudado en ese negocio.
+        linea = ConciliacionLinea.objects.filter(conciliacion=f.conciliacion, identificacion=f.identificacion).first()
+        if linea and nuevo > antes:
+            queda = sum((Decimal(str(n.get('valor') or 0)) for n in linea.negocios
+                         if n.get('suma') and n.get('proyecto') == f.proyecto
+                         and str(n.get('negocio_ref') or n.get('ref')) == str(f.negocio_ref)), Decimal(0))
+            tope = antes + max(queda, Decimal(0))
+            if nuevo > tope + f.conciliacion.tolerancia:
+                raise FacturacionError(f'Es más de lo recaudado: para este negocio, los intereses ya facturados pueden ser máximo ${tope:,.0f}.')
+        f.intereses_previos = nuevo
+        cambios = list((f.respuesta or {}).get('previos_corregidos') or [])
+        cambios.append({'antes': str(antes), 'despues': str(nuevo), 'usuario': user.get_username(),
+                        'fecha': timezone.localtime().strftime('%d/%m/%Y %H:%M')})
+        f.respuesta = dict(f.respuesta or {}, previos_corregidos=cambios)
+        f.save(update_fields=['intereses_previos', 'respuesta'])
+    logger.info('Factura %s: %s cambió los intereses ya facturados de %s a %s', f.pk, user, antes, nuevo)
+    return f
 
 
 def anular_registro(f, user):
