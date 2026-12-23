@@ -29,6 +29,9 @@
   .fn-saldo { border: 1px solid #e0c89a; border-radius: 6px; background: #fffdf7; padding: 10px; margin-top: 8px; }
   .fn-saldo label { font-size: 12px; margin-bottom: 2px; }
   .num { text-align: right; }
+  /* Aviso con su solución al lado */
+  .fn-nota { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; background: #fff8e6; border: 1px solid #f0d58c; border-radius: 6px; padding: 7px 10px; margin-bottom: 8px; color: #4d3b00; }
+  .fn-nota > div { flex: 1 1 340px; }
 </style>
 {% endblock %}
 
@@ -77,11 +80,11 @@
             {% for t in titulares %}
             <tr data-ident="{{ t.identificacion }}">
               <td><strong>{{ t.identificacion }}</strong><br><small class="text-muted">{{ t.nombre }}</small></td>
-              <td class="num"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fn-cap" value="{{ t.capital }}" aria-label="Capital de {{ t.identificacion }}"></td>
-              <td class="num fn-conprev" style="display:none"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fn-prev" value="0" aria-label="Intereses ya facturados antes de {{ t.identificacion }}"></td>
-              <td class="num"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fn-int" value="{{ t.intereses }}" aria-label="Intereses de {{ t.identificacion }}"></td>
+              <td class="num"><input type="text" inputmode="decimal" autocomplete="off" class="form-control form-control-sm text-right ct-pesos fn-cap" value="{{ t.capital|unlocalize }}" aria-label="Capital de {{ t.identificacion }}"></td>
+              <td class="num fn-conprev" style="display:none"><input type="text" inputmode="decimal" autocomplete="off" class="form-control form-control-sm text-right ct-pesos fn-prev" value="0" aria-label="Intereses ya facturados antes de {{ t.identificacion }}"></td>
+              <td class="num"><input type="text" inputmode="decimal" autocomplete="off" class="form-control form-control-sm text-right ct-pesos fn-int" value="{{ t.intereses|unlocalize }}" aria-label="Intereses de {{ t.identificacion }}"></td>
               <td class="num fn-tot"></td>
-              <td class="num fn-parcial" style="display:none"><input type="number" step="0.01" min="0" class="form-control form-control-sm text-right fn-abono d-inline-block" aria-label="Cuánto se cruza del anticipo de {{ t.identificacion }}"><br><small class="text-muted fn-queda"></small></td>
+              <td class="num fn-parcial" style="display:none"><input type="text" inputmode="decimal" autocomplete="off" class="form-control form-control-sm text-right ct-pesos fn-abono d-inline-block" aria-label="Cuánto se cruza del anticipo de {{ t.identificacion }}"><br><small class="text-muted fn-queda"></small></td>
               <td class="fn-informativa"><input type="text" class="form-control form-control-sm fn-num" placeholder="Prefijo y número" aria-label="Número de factura de {{ t.identificacion }}"></td>
             </tr>
             {% endfor %}
@@ -116,7 +119,7 @@
           </div>
           <div class="col-md-5 mb-2 fn-solo-alegra">
             <label class="small mb-1" for="fn-costo">Costo del inmueble</label>
-            <input type="number" step="1" min="0" id="fn-costo" class="form-control form-control-sm">
+            <input type="text" inputmode="decimal" autocomplete="off" id="fn-costo" class="form-control form-control-sm text-right ct-pesos">
             <small class="text-muted" id="fn-costo-calc">Calculando el sugerido…</small>
           </div>
         </div>
@@ -168,6 +171,7 @@
 {% endblock %}
 
 {% block jsbottom %}
+{% include 'conciliacion_terceros/_pesos.html' %}
 <script>
 (function () {
   var TITULARES = JSON.parse(document.getElementById('titulares-data').textContent);
@@ -232,8 +236,8 @@
       if (!cta || $av.find('.fn-ya').is(':checked')) return null;
       var cruza = parcial ? Number($tr.find('.fn-abono').val()) || 0 : (Number($tr.find('.fn-cap').val()) || 0) + (Number($tr.find('.fn-int').val()) || 0);
       var c = (t.cuentas || []).filter(function (x) { return x.cuenta === cta; })[0], saldo = c ? Number(c.saldo) || 0 : 0;
-      return cruza - saldo >= 1000 ? 'Se cruzarían ' + money(cruza) + ' de ' + t.identificacion + ', pero su cuenta ' + cta + ' solo tiene ' + money(saldo) +
-        ': quedaría volteada en ' + money(cruza - saldo) + '.' : null;
+      return cruza - saldo >= 1000 ? { ident: t.identificacion, exceso: cruza - saldo, texto: 'Se cruzarían ' + money(cruza) + ' de ' + t.identificacion + ', pero su cuenta ' + cta + ' solo tiene ' + money(saldo) +
+        ': quedaría volteada en ' + money(cruza - saldo) + '.' } : null;
     }).get();
   }
   function textoDeuda() { return 'Lleva ' + money(PAGO.capital) + ' de ' + money(PAGO.precio) + ' de capital: faltan ' + money(PAGO.falta); }
@@ -242,15 +246,20 @@
     filasValores().each(function () { cap += Number($(this).find('.fn-cap').val()) || 0; prev += Number($(this).find('.fn-prev').val()) || 0; });
     TITULARES.forEach(function (t) { fuera += interesesFuera(t); });
     if (PAGO.falta) {
-      h += '<div class="alert alert-warning py-2 mb-2"><strong>Este cliente aún no termina de pagar.</strong> ' + textoDeuda() + '.' +
-        (!YA_FACTURADO && tipo() === 'alegra' && cap < PAGO.precio - 1
-          ? ' <button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="fn-completo">Facturar el valor completo y dejar ese saldo por cobrar</button>' : '') + '</div>';
+      var puede = !YA_FACTURADO && tipo() === 'alegra', incompleta = cap < PAGO.precio - 1;
+      h += '<div class="fn-nota"><div><strong>Este cliente aún no termina de pagar.</strong> ' + textoDeuda() + '.' +
+        (puede && !incompleta ? ' La factura sale por el valor completo y ese saldo queda por cobrar.' : '') + '</div>' +
+        (puede && incompleta ? '<button type="button" class="btn btn-sm btn-outline-dark" id="fn-completo" title="La factura sale por el precio completo y lo que falta queda por cobrar">Facturar el valor completo</button>' : '') + '</div>';
     }
+    var deMas = cruceDeMas();
     if (fuera && prev < 1) {
-      h += '<div class="alert alert-warning py-2 mb-2">Hay ' + money(fuera) + ' de intereses recaudados que <strong>no están en la contabilidad</strong>. Si ya se facturaron antes, no se facturan de nuevo. ' +
-        '<button type="button" class="btn btn-link btn-sm p-0 align-baseline" id="fn-descontar">Ya se facturaron: descontarlos</button></div>';
+      h += '<div class="fn-nota"><div><strong>Hay ' + money(fuera) + ' de intereses que no están en la contabilidad.</strong> Si ya se facturaron antes, descuéntalos' +
+        (deMas.length ? '; si no, la cuenta de anticipos queda volteada' : '') + '.</div>' +
+        '<button type="button" class="btn btn-sm btn-outline-dark" id="fn-descontar">Ya se facturaron: descontarlos</button></div>';
+      // Lo que se pasa por esos mismos intereses ya está dicho arriba: aquí solo lo que se pase por otra razón.
+      deMas = deMas.filter(function (x) { return x.exceso > interesesFuera(porIdent(x.ident)) + 1000; });
     }
-    h += cruceDeMas().map(function (x) { return '<div class="text-danger mb-2"><i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>' + esc(x) + '</div>'; }).join('');
+    h += deMas.map(function (x) { return '<div class="text-danger mb-2"><i class="fas fa-exclamation-triangle mr-1" aria-hidden="true"></i>' + esc(x.texto) + '</div>'; }).join('');
     $('#fn-pago').html(h);
     $('.fn-conprev').toggle(prev > 0 || $('#paso2').data('conprev') === true);
   }
@@ -393,7 +402,7 @@
     pintarSemaforo(); pintarTotales();
   });
   $('#paso2').on('input', '.fn-abono', function () { $(this).data('tocado', this.value !== ''); });
-  $('#paso2').on('input', '.fn-prev', function () { ponerPrevios($(this).closest('tr'), Number(this.value) || 0); });
+  $('#paso2').on('input', '.fn-prev', function () { ponerPrevios($(this).closest('tr'), Number($(this).val()) || 0); });
   $('#paso2').on('input', '.fn-cap, .fn-prev, .fn-int, .fn-abono, #fn-costo', pintarTotales);
   $('#fn-avanzado').on('change', '.fn-cta', pintarTotales);
 
@@ -433,7 +442,7 @@
     if (prev) h += '<div>· Se descuentan <strong>' + money(prev) + '</strong> de intereses que ya se habían facturado.</div>';
     h = (PAGO.falta ? '<div class="alert alert-warning py-2"><strong>Este cliente aún no termina de pagar.</strong> ' + textoDeuda() + '.' +
           (cap && cap < PAGO.precio - 1 ? ' La factura sale por ' + money(cap) + ' de capital, no por el valor completo.' : '') + '</div>' : '') +
-      cruceDeMas().map(function (x) { return '<div class="alert alert-danger py-2">' + esc(x) + '</div>'; }).join('') + h;
+      cruceDeMas().map(function (x) { return '<div class="alert alert-danger py-2">' + esc(x.texto) + '</div>'; }).join('') + h;
     if (d.tipo === 'alegra') {
       if (d.costo) h += '<div>· Costo de venta <strong>' + money(d.costo) + '</strong> contra el inventario del proyecto, a nombre de la empresa' +
         (d.titulares.length > 1 ? ' (repartido en partes iguales entre las ' + d.titulares.length + ' facturas)' : '') + '.</div>';

@@ -1,0 +1,43 @@
+<script>
+// Campos de pesos (clase ct-pesos): se ven y se escriben con puntos de miles, y .val() los lee y los pone como
+// número («59000000.50»), así que quien los usa no tiene que saber del formato. Leerlos con .val(), no con this.value.
+(function ($) {
+  function miles(entero) { return entero.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  // Lo escrito -> texto con miles. Los puntos son siempre de miles; los centavos van con coma.
+  function formatear(txt) {
+    var partes = String(txt).replace(/[^\d,]/g, '').split(',');
+    return miles(partes[0]) + (partes.length > 1 ? ',' + partes.slice(1).join('').slice(0, 2) : '');
+  }
+  function leer(txt) {
+    var s = formatear(txt).replace(/\./g, '').replace(',', '.').replace(/\.$/, '');
+    return s.charAt(0) === '.' ? '0' + s : s;
+  }
+  // Número -> texto con miles; los centavos solo si los hay.
+  window.verPesos = function (v) {
+    if (v === '' || v == null || !isFinite(Number(v))) return '';
+    return formatear(Math.max(0, Number(v)).toFixed(2).replace(/\.00$/, '').replace('.', ','));
+  };
+  var es = function (el) { return $(el).hasClass('ct-pesos'); };
+  $.valHooks.text = {
+    get: function (el) { return es(el) ? leer(el.value) : undefined; },
+    set: function (el, v) { if (!es(el)) return undefined; el.value = window.verPesos(v); return true; }
+  };
+  $(document).on('input', '.ct-pesos', function () {
+    // El cursor se queda en el mismo lugar respecto a lo que tiene a la derecha.
+    var aDerecha = this.value.slice(this.selectionStart || 0).replace(/[^\d,]/g, '').length;
+    this.value = formatear(this.value);
+    var pos = this.value.length;
+    for (var n = 0; pos > 0 && n < aDerecha; pos--) if (/[\d,]/.test(this.value.charAt(pos - 1))) n++;
+    try { this.setSelectionRange(pos, pos); } catch (e) {}
+  });
+  // Al pegar «59000000.50» o «59,000,000» (así salen de otros programas) el separador no es el nuestro.
+  $(document).on('paste', '.ct-pesos', function (ev) {
+    var cb = (ev.originalEvent || ev).clipboardData, t = cb ? cb.getData('text').replace(/[^\d.,]/g, '') : '';
+    if (/^\d+\.\d{1,2}$/.test(t) || /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t)) {
+      ev.preventDefault();
+      $(this).val(t.replace(/,/g, '')).trigger('input');
+    }
+  });
+  $('.ct-pesos').each(function () { $(this).val(this.defaultValue); });
+})(jQuery);
+</script>
